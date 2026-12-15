@@ -38,7 +38,15 @@ Copy `zImage`, `alpine-ts5410dn.dtb`, and `initramfs-trixie-nfs.uImage` from the
 
 This example uses `192.168.1.20` for the NAS and `192.168.1.10` for both TFTP and NFS. Adjust the addresses and netmask for your network. The initramfs obtains a fresh DHCP lease and mounts the Debian root from the NFS address configured **before building**.
 
-Connect the network cable to the TS5410DN’s **10 GbE port**. U-Boot calls this interface `al_eth0`. The commands below select it as the active and preferred interface for TFTP. Linux uses `eth0` for DHCP and NFS.
+Connect the network cable to the TS5410DN’s **10 GbE port**. U-Boot calls this interface `al_eth0`. The commands below select it as the active and preferred interface for TFTP. The initramfs uses `eth0` for DHCP and NFS. After Debian starts, udev renames this port to `enp0s0` on the tested TS5410DN.
+
+For Debian with ifupdown, check the interface name with `ip -br link`. If it is `enp0s0`, use these lines in `/etc/network/interfaces` in place of the old `eth0` entries. The `no-auto-down` line keeps the NFS root reachable during shutdown.
+
+```text
+no-auto-down enp0s0
+auto enp0s0
+iface enp0s0 inet dhcp
+```
 
 Interrupt autoboot on the serial console at 115200 baud. Run these commands at the U-Boot prompt, checking that all three transfers succeed before running `bootz`.
 

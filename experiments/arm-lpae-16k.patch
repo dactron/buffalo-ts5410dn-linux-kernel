@@ -1,0 +1,258 @@
+diff --git a/arch/arm/Kconfig b/arch/arm/Kconfig
+index 0cc289a7184a..e7e1b13d1d2a 100644
+--- a/arch/arm/Kconfig
++++ b/arch/arm/Kconfig
+@@ -129,6 +129,7 @@ config ARM
+ 	select HAVE_NMI
+ 	select HAVE_OPTPROBES if !THUMB2_KERNEL
+ 	select HAVE_PAGE_SIZE_4KB
++	select HAVE_PAGE_SIZE_16KB if ARM_LPAE && ARCH_ALPINE
+ 	select HAVE_PCI if MMU
+ 	select HAVE_PERF_EVENTS
+ 	select HAVE_PERF_REGS
+diff --git a/arch/arm/include/asm/elf.h b/arch/arm/include/asm/elf.h
+index 9f21e170320f..5f33f2935e0a 100644
+--- a/arch/arm/include/asm/elf.h
++++ b/arch/arm/include/asm/elf.h
+@@ -119,7 +119,7 @@ extern int arm_elf_read_implies_exec(int);
+ #define elf_read_implies_exec(ex,stk) arm_elf_read_implies_exec(stk)
+ 
+ #define CORE_DUMP_USE_REGSET
+-#define ELF_EXEC_PAGESIZE	4096
++#define ELF_EXEC_PAGESIZE	PAGE_SIZE
+ 
+ /* This is the base location for PIE (ET_DYN with INTERP) loads. */
+ #define ELF_ET_DYN_BASE		0x400000UL
+diff --git a/arch/arm/include/asm/fixmap.h b/arch/arm/include/asm/fixmap.h
+index 707068f852c2..e128a86d66c8 100644
+--- a/arch/arm/include/asm/fixmap.h
++++ b/arch/arm/include/asm/fixmap.h
+@@ -27,7 +27,7 @@ enum fixed_addresses {
+ 	 * not to clash since early_ioremap() is only available before
+ 	 * paging_init(), and kmap() only after.
+ 	 */
+-#define NR_FIX_BTMAPS		32
++#define NR_FIX_BTMAPS		(131072 / PAGE_SIZE)
+ #define FIX_BTMAPS_SLOTS	7
+ #define TOTAL_FIX_BTMAPS	(NR_FIX_BTMAPS * FIX_BTMAPS_SLOTS)
+ 
+diff --git a/arch/arm/include/asm/pgtable-3level.h b/arch/arm/include/asm/pgtable-3level.h
+index 7b71a3d414b7..f9b51ca62c24 100644
+--- a/arch/arm/include/asm/pgtable-3level.h
++++ b/arch/arm/include/asm/pgtable-3level.h
+@@ -17,13 +17,22 @@
+  * There are enough spare bits in a page table entry for the kernel specific
+  * state.
+  */
+-#define PTRS_PER_PTE		512
++#define PTRS_PER_PTE		(1 << (21 - CONFIG_PAGE_SHIFT))
+ #define PTRS_PER_PMD		512
+ #define PTRS_PER_PGD		4
+ 
++#ifdef CONFIG_PAGE_SIZE_16KB
++/* Linux sees 128 entries at the page base. The walker sees 512
++ * descriptors in the final 4 KiB of the same allocation.
++ */
++#define PTE_HWTABLE_OFF		0x3000
++#define PTE_HWTABLE_PTRS	(PTE_HWTABLE_OFF / sizeof(u64))
++#define PTE_HWTABLE_SIZE	0x1000
++#else
+ #define PTE_HWTABLE_PTRS	(0)
+ #define PTE_HWTABLE_OFF		(0)
+ #define PTE_HWTABLE_SIZE	(PTRS_PER_PTE * sizeof(u64))
++#endif
+ 
+ #define MAX_POSSIBLE_PHYSMEM_BITS 40
+ 
+@@ -134,7 +143,7 @@
+ 
+ static inline pmd_t *pud_pgtable(pud_t pud)
+ {
+-	return __va(pud_val(pud) & PHYS_MASK & (s32)PAGE_MASK);
++	return __va(pud_val(pud) & PHYS_MASK & (s32)~0xfff);
+ }
+ 
+ #define pmd_bad(pmd)		(!(pmd_val(pmd) & PMD_TABLE_BIT))
+diff --git a/arch/arm/include/asm/shmparam.h b/arch/arm/include/asm/shmparam.h
+index 367a9dac6150..cd31ca3331ce 100644
+--- a/arch/arm/include/asm/shmparam.h
++++ b/arch/arm/include/asm/shmparam.h
+@@ -7,7 +7,7 @@
+  * or page size, whichever is greater since the cache aliases
+  * every size/ways bytes.
+  */
+-#define	SHMLBA	(4 * PAGE_SIZE)		 /* attach addr a multiple of this */
++#define	SHMLBA	16384		 /* attach addr a multiple of this */
+ 
+ /*
+  * Enforce SHMLBA in shmat
+diff --git a/arch/arm/include/asm/tlbflush.h b/arch/arm/include/asm/tlbflush.h
+index 38c6e4a2a0b6..e465c06b90fd 100644
+--- a/arch/arm/include/asm/tlbflush.h
++++ b/arch/arm/include/asm/tlbflush.h
+@@ -441,8 +441,12 @@ local_flush_tlb_page(struct vm_area_struct *vma, unsigned long uaddr)
+ 	if (tlb_flag(TLB_WB))
+ 		dsb(nshst);
+ 
+-	__local_flush_tlb_page(vma, uaddr);
+-	tlb_op(TLB_V7_UIS_PAGE, "c8, c7, 1", uaddr);
++	for (unsigned int off = 0; off < PAGE_SIZE; off += 4096) {
++		unsigned long mva = uaddr + off;
++
++		__local_flush_tlb_page(vma, mva);
++		tlb_op(TLB_V7_UIS_PAGE, "c8, c7, 1", mva);
++	}
+ 
+ 	if (tlb_flag(TLB_BARRIER))
+ 		dsb(nsh);
+@@ -458,12 +462,16 @@ __flush_tlb_page(struct vm_area_struct *vma, unsigned long uaddr)
+ 	if (tlb_flag(TLB_WB))
+ 		dsb(ishst);
+ 
+-	__local_flush_tlb_page(vma, uaddr);
++	for (unsigned int off = 0; off < PAGE_SIZE; off += 4096) {
++		unsigned long mva = uaddr + off;
++
++		__local_flush_tlb_page(vma, mva);
+ #ifdef CONFIG_ARM_ERRATA_720789
+-	tlb_op(TLB_V7_UIS_PAGE, "c8, c3, 3", uaddr & PAGE_MASK);
++		tlb_op(TLB_V7_UIS_PAGE, "c8, c3, 3", mva & ~4095UL);
+ #else
+-	tlb_op(TLB_V7_UIS_PAGE, "c8, c3, 1", uaddr);
++		tlb_op(TLB_V7_UIS_PAGE, "c8, c3, 1", mva);
+ #endif
++	}
+ 
+ 	if (tlb_flag(TLB_BARRIER))
+ 		dsb(ish);
+@@ -494,8 +502,12 @@ static inline void local_flush_tlb_kernel_page(unsigned long kaddr)
+ 	if (tlb_flag(TLB_WB))
+ 		dsb(nshst);
+ 
+-	__local_flush_tlb_kernel_page(kaddr);
+-	tlb_op(TLB_V7_UIS_PAGE, "c8, c7, 1", kaddr);
++	for (unsigned int off = 0; off < PAGE_SIZE; off += 4096) {
++		unsigned long mva = kaddr + off;
++
++		__local_flush_tlb_kernel_page(mva);
++		tlb_op(TLB_V7_UIS_PAGE, "c8, c7, 1", mva);
++	}
+ 
+ 	if (tlb_flag(TLB_BARRIER)) {
+ 		dsb(nsh);
+@@ -512,8 +524,12 @@ static inline void __flush_tlb_kernel_page(unsigned long kaddr)
+ 	if (tlb_flag(TLB_WB))
+ 		dsb(ishst);
+ 
+-	__local_flush_tlb_kernel_page(kaddr);
+-	tlb_op(TLB_V7_UIS_PAGE, "c8, c3, 1", kaddr);
++	for (unsigned int off = 0; off < PAGE_SIZE; off += 4096) {
++		unsigned long mva = kaddr + off;
++
++		__local_flush_tlb_kernel_page(mva);
++		tlb_op(TLB_V7_UIS_PAGE, "c8, c3, 1", mva);
++	}
+ 
+ 	if (tlb_flag(TLB_BARRIER)) {
+ 		dsb(ish);
+diff --git a/arch/arm/kernel/entry-common.S b/arch/arm/kernel/entry-common.S
+index 88336a1292bb..db39f5e1e913 100644
+--- a/arch/arm/kernel/entry-common.S
++++ b/arch/arm/kernel/entry-common.S
+@@ -411,6 +411,13 @@ ENDPROC(sys_fstatfs64_wrapper)
+  * offset, we return EINVAL.
+  */
+ sys_mmap2:
++#ifdef CONFIG_PAGE_SIZE_16KB
++		@ mmap2 offsets use 4 KiB units regardless of PAGE_SHIFT.
++		tst	r5, #3
++		mvnne	r0, #21			@ -EINVAL
++		retne	lr
++		mov	r5, r5, lsr #2
++#endif
+ 		str	r5, [sp, #4]
+ 		b	sys_mmap_pgoff
+ ENDPROC(sys_mmap2)
+diff --git a/arch/arm/kernel/smp.c b/arch/arm/kernel/smp.c
+index a9f4600fe4d0..4fdfb77458e2 100644
+--- a/arch/arm/kernel/smp.c
++++ b/arch/arm/kernel/smp.c
+@@ -98,7 +98,8 @@ void __init smp_set_ops(const struct smp_operations *ops)
+ static unsigned long get_arch_pgd(pgd_t *pgd)
+ {
+ #ifdef CONFIG_ARM_LPAE
+-	return __phys_to_pfn(virt_to_phys(pgd));
++	/* Secondary startup takes TTBR1 in hardware 4 KiB units. */
++	return virt_to_phys(pgd) >> 12;
+ #else
+ 	return virt_to_phys(pgd);
+ #endif
+diff --git a/arch/arm/mm/mmu.c b/arch/arm/mm/mmu.c
+index 5d0ae2529872..cddd3b470604 100644
+--- a/arch/arm/mm/mmu.c
++++ b/arch/arm/mm/mmu.c
+@@ -347,7 +347,7 @@ EXPORT_SYMBOL(get_mem_type);
+ 
+ static pte_t *(*pte_offset_fixmap)(pmd_t *dir, unsigned long addr);
+ 
+-static pte_t bm_pte[PTRS_PER_PTE + PTE_HWTABLE_PTRS]
++static pte_t bm_pte[(PTE_HWTABLE_OFF + PTE_HWTABLE_SIZE) / sizeof(pte_t)]
+ 	__aligned(PTE_HWTABLE_OFF + PTE_HWTABLE_SIZE) __initdata;
+ 
+ static pte_t * __init pte_offset_early_fixmap(pmd_t *dir, unsigned long addr)
+@@ -1249,7 +1249,7 @@ static __init void prepare_page_table(void)
+ 
+ #ifdef CONFIG_ARM_LPAE
+ /* the first page is reserved for pgd */
+-#define SWAPPER_PG_DIR_SIZE	(PAGE_SIZE + \
++#define SWAPPER_PG_DIR_SIZE	(SZ_4K + \
+ 				 PTRS_PER_PGD * PTRS_PER_PMD * sizeof(pmd_t))
+ #else
+ #define SWAPPER_PG_DIR_SIZE	(PTRS_PER_PGD * sizeof(pgd_t))
+diff --git a/arch/arm/mm/proc-v7-3level.S b/arch/arm/mm/proc-v7-3level.S
+index bdabc15cde56..c73de1023d7b 100644
+--- a/arch/arm/mm/proc-v7-3level.S
++++ b/arch/arm/mm/proc-v7-3level.S
+@@ -83,6 +83,20 @@ SYM_TYPED_FUNC_START(cpu_v7_set_pte_ext)
+ 	biceq	rl, #PTE_AP2
+ 
+ 1:	strd	r2, r3, [r0]
++#ifdef CONFIG_PAGE_SIZE_16KB
++	@ Linux PTE i is at base + 8*i. Hardware starts at base + 12K.
++	ubfx	ip, r0, #3, #7
++	bfc	r0, #0, #14
++	add	r0, r0, #0x3000
++	add	r0, r0, ip, lsl #5
++	@ Invalid entries must stay invalid, including swap and PROT_NONE.
++	tst	rl, #L_PTE_VALID
++	strd	r2, r3, [r0]
++	.rept	3
++	addne	rl, rl, #4096
++	strd	r2, r3, [r0, #8]!
++	.endr
++#endif
+ 	ALT_SMP(W(nop))
+ 	ALT_UP (mcr	p15, 0, r0, c7, c10, 1)		@ flush_pte
+ #endif
+diff --git a/arch/arm/mm/tlb-v7.S b/arch/arm/mm/tlb-v7.S
+index f1aa0764a2cc..eff90ec9e4d9 100644
+--- a/arch/arm/mm/tlb-v7.S
++++ b/arch/arm/mm/tlb-v7.S
+@@ -53,7 +53,7 @@ SYM_TYPED_FUNC_START(v7wbi_flush_user_tlb_range)
+ #endif
+ 	ALT_UP(mcr	p15, 0, r0, c8, c7, 1)	@ TLB invalidate U MVA
+ 
+-	add	r0, r0, #PAGE_SZ
++	add	r0, r0, #4096
+ 	cmp	r0, r1
+ 	blo	1b
+ 	dsb	ish
+@@ -81,7 +81,7 @@ SYM_TYPED_FUNC_START(v7wbi_flush_kern_tlb_range)
+ 	ALT_SMP(mcr	p15, 0, r0, c8, c3, 1)	@ TLB invalidate U MVA (shareable)
+ #endif
+ 	ALT_UP(mcr	p15, 0, r0, c8, c7, 1)	@ TLB invalidate U MVA
+-	add	r0, r0, #PAGE_SZ
++	add	r0, r0, #4096
+ 	cmp	r0, r1
+ 	blo	1b
+ 	dsb	ish

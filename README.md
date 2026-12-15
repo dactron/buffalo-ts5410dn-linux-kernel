@@ -31,6 +31,7 @@ Linear, RAID0, RAID1, RAID10 and RAID4/5/6 are built into the kernel.
 Use `mdadm` in Debian to manage arrays. Kernel RAID autodetection is disabled.
 This ARM32 build uses 4 KiB pages. Keep each array and filesystem below
 16 TiB. Enabling RAID does not add large-volume support.
+See the [large-page experiment](experiments/README.md) for compatibility checks.
 
 ## Boot over TFTP with U-Boot
 

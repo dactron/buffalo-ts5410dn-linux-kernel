@@ -1,0 +1,110 @@
+# ARM32 storage beyond 16 TiB
+
+The first target is 16 KiB kernel pages for a nominal 64 TiB address
+range. ARM32 has 32 bits of page index. The pinned kernel uses
+`ULONG_MAX << PAGE_SHIFT` with a cast to loff_t in include/linux/fs.h,
+so keep tests below the exact upper boundary.
+
+[Bootlin's article](https://bootlin.com/blog/large-page-support-for-nas-systems-on-32-bit-arm/)
+describes grouping multiple hardware mappings per kernel page. At
+e1a93c191830, arch/arm/Kconfig selects only HAVE_PAGE_SIZE_4KB.
+The TS5410DN configuration enables ARM_LPAE. The article's worked example covers two-level tables. The experimental
+[patch](arm-lpae-16k.patch) targets the three-level tables on this board.
+It keeps 128 Linux PTEs at the start of each 16 KiB allocation. A table
+of 512 hardware descriptors starts at offset 0x3000. Each valid PTE
+maps four consecutive 4 KiB frames. The TLB operations step by 4 KiB.
+The assembly startup tables retain their original 4 KiB layout.
+
+Only the diagnostic build applies this patch. Keep the 4 KiB kernel for
+normal service. Do not mount data volumes with the experimental kernel.
+
+## Check boot compatibility first
+
+Run from the repository root with Python 3, GNU binutils, gzip and cpio.
+Use a trusted local build. The first 64 bytes are the U-Boot header.
+
+```bash
+image=output/20261215T224506Z/initramfs-trixie-nfs.uImage
+binary=$(mktemp)
+tail -c +65 "$image" | gzip -dc | cpio -i --to-stdout bin/busybox > "$binary"
+python3 experiments/check-pages.py 4 "$binary"
+python3 experiments/check-pages.py 16 "$binary"
+rm -f "$binary"
+```
+
+This build passes at 4 KiB. Its writable segment starts at 0x1454d4
+with file offset 0x1344d4. The difference is 0x11000, which fails the
+alignment requirement at 8, 16, 32 and 64 KiB. The separate local
+raid10-test/rootfs/bin/busybox passes at 16 KiB.
+
+Check a mounted Debian NFS root with
+`python3 experiments/check-pages.py 16 /path/to/rootfs`.
+The script skips symlinks. Exit 1 flags offset mismatches or shared
+segment pages for review. Exit 2 means no matching files or invalid
+arguments. A clean scan cannot verify runtime mmap assumptions.
+
+## Before testing storage
+
+1. Build a compatible static BusyBox and check the Debian loader, libraries
+   and programs. Keep the 4 KiB boot artifacts available for recovery.
+2. Pass the isolated boot test below, then validate a storage-enabled
+   build with a separate compatible root and verify `getconf PAGESIZE`
+   reports 16384. Check the Ethernet driver and DMA paths before NFS use.
+3. On disposable storage only, verify distinct data below and above
+   16 TiB and at the corresponding low offsets after remount and reboot.
+   Check for aliasing and kernel errors before considering real arrays.
+
+## TS5410DN capacity and isolated boot probe
+
+Four 14 TB drives give about 25.47 TiB in RAID10 or 38.20 TiB in
+RAID5 before overhead. The latter exceeds the 32 TiB range of 8 KiB
+pages. Use 16 KiB as the target for both layouts.
+
+Build a standalone diagnostic ramdisk from the repository root with
+dpkg-deb, Python 3, cpio, gzip, mkimage (u-boot-tools), qemu-arm
+(qemu-user), the arm-linux-gnueabihf GCC and binutils toolchain, static
+armhf libc development files and the usual kernel build dependencies
+(make, host GCC, flex, bison, bc, libssl-dev and libelf-dev).
+
+```bash
+./experiments/build-probe.sh "$HOME/src/ts5410-repro/vendor/busybox/busybox-static-armhf.deb"
+./experiments/build-kernel.sh
+```
+
+The tested package is Ubuntu busybox-static armhf 1:1.37.0-7ubuntu1,
+SHA256 33b2b2eba2c18579e3b25ad7185f952f8c8fbe439741d2383ffb43743c674785.
+For a serial-console lab boot, use output/page-probe.uImage as the
+ramdisk with a matching kernel and DTB. It starts an unauthenticated
+local shell and prints AT_PAGESZ. Expect 4096 on the baseline and
+16384 after the kernel port. The kernel build uses a dedicated checkout in `output/lpae16/linux`.
+Start with a fresh `output/lpae16` directory when changing the patch or
+the board overlay. The script runs the compiled PTE routine from proc-v7.o
+under qemu-arm. That covers descriptor generation, including addresses
+above 4 GiB. It cannot exercise the hardware walker or TLBs.
+
+### Serial boot test
+
+The three files and SHA256SUMS are in `output/lpae16/boot/`. Use a
+separate `ts5410/probe16/` TFTP directory. Use the network settings from
+the [normal boot instructions](../README.md) and stop if any transfer
+fails. These commands are for one boot. Leave the saved environment alone.
+
+```text
+tftpboot 0x08000000 ts5410/probe16/zImage
+tftpboot 0x07000000 ts5410/probe16/alpine-ts5410dn.dtb
+tftpboot 0x10000000 ts5410/probe16/page-probe.uImage
+setenv initrd_high 0xffffffff
+setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=/init
+bootz 0x08000000 0x10000000 0x07000000
+```
+
+Look for `AT_PAGESZ = 16384` **and** `PASS: subpages, copy-on-write and
+mmap2 offsets`. The test writes to anonymous memory and a temporary file
+in the ramdisk. The probe configuration omits block devices, networking
+and legacy kuser helpers. Keep the complete serial log, including any
+early exceptions. A successful boot does not verify large arrays.
+
+A scan of the local Trixie armhf NFS root under /usr/{bin,sbin,lib}
+flagged 24 of 967 ARM files, including grep and libacl.so.1.1.2302.
+libsystemd-shared requires libacl.so.1. Resolve the flagged mappings
+before relying on NFS boot. Keep the existing root intact during tests.

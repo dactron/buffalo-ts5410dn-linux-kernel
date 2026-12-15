@@ -1,0 +1,14 @@
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+exec </dev/console >/dev/console 2>&1
+# ARM32 auxv contains pairs of 32-bit words. AT_PAGESZ is 6.
+size=$(od -An -tu4 /proc/self/auxv | awk '{
+    for (i=1; i<NF; i+=2) if ($i==6) { print $(i+1); exit }
+}')
+echo "Kernel page size in bytes: ${size:-unknown} (target 16384)"
+/bin/probe-memory || echo "Memory probe failed"
+echo "Diagnostic shell. No NFS or RAID setup. Use reboot -f to restart."
+while true; do /bin/sh -i; done

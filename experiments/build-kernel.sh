@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Build the isolated serial-console probe, leaving the Docker cache untouched.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$PWD/output/lpae16
+src=$work/linux
+obj=$work/probe
+commit=$(cat kernel/commit.txt)
+patch=$PWD/experiments/arm-lpae-16k.patch
+mkdir -p "$work"
+if [[ ! -e $src ]]; then
+    cache=$PWD/.build-cache/linux
+    if git -C "$cache" cat-file -e "$commit^{commit}" 2>/dev/null; then
+        git clone --no-checkout --local "$cache" "$src"
+    else
+        git init -q "$src"
+        git -C "$src" fetch --no-tags --depth=1 "$(cat kernel/remote.txt)" "$commit"
+    fi
+    git -C "$src" checkout --detach "$commit"
+    git -C "$src" apply "$PWD/kernel/patches/0001-local-kernel-changes.patch"
+    cp -R kernel/overlay/. "$src/"
+    git -C "$src" apply "$patch"
+fi
+[[ $(git -C "$src" rev-parse HEAD) == "$commit" ]]
+git -C "$src" apply --reverse --check "$patch"
+export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
+make -C "$src" O="$obj" KCONFIG_ALLCONFIG="$PWD/experiments/probe.config" allnoconfig
+while read -r setting; do
+    grep -Fxq "$setting" "$obj/.config" || { echo "Missing $setting" >&2; exit 1; }
+done < experiments/probe.config
+grep -qx 'CONFIG_PAGE_SHIFT=14' "$obj/.config"
+if grep -Eq '^CONFIG_(BLOCK|NET|KUSER_HELPERS|THUMB2_KERNEL)=y' "$obj/.config"; then
+    echo "Unexpected probe configuration" >&2
+    exit 1
+fi
+make -C "$src" O="$obj" -j"$(nproc)" zImage amazon/alpine-ts5410dn.dtb
+./experiments/test-pte.sh
+dest=$work/boot
+mkdir -p "$dest"
+cp "$obj/arch/arm/boot/zImage" "$obj/arch/arm/boot/dts/amazon/alpine-ts5410dn.dtb" \
+    output/page-probe.uImage "$dest/"
+(cd "$dest" && sha256sum zImage alpine-ts5410dn.dtb page-probe.uImage > SHA256SUMS)
+echo "Diagnostic boot files in $dest"

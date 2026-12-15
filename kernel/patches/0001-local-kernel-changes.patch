@@ -1,0 +1,182 @@
+diff --git a/Documentation/devicetree/bindings/arm/amazon,al.yaml b/Documentation/devicetree/bindings/arm/amazon,al.yaml
+index 37dbb4768e5b..3c6271da6176 100644
+--- a/Documentation/devicetree/bindings/arm/amazon,al.yaml
++++ b/Documentation/devicetree/bindings/arm/amazon,al.yaml
+@@ -18,6 +18,11 @@ properties:
+         items:
+           - const: al,alpine
+ 
++      - description: Buffalo TeraStation TS5410DN with Alpine V1 SoC
++        items:
++          - const: buffalo,ts5410dn
++          - const: al,alpine
++
+       - description: Boards with Alpine V2 SoC
+         items:
+           - enum:
+diff --git a/arch/arm/boot/dts/amazon/Makefile b/arch/arm/boot/dts/amazon/Makefile
+index 58af5c4846ef..36a5491d260c 100644
+--- a/arch/arm/boot/dts/amazon/Makefile
++++ b/arch/arm/boot/dts/amazon/Makefile
+@@ -1,5 +1,4 @@
+ # SPDX-License-Identifier: GPL-2.0
+ dtb-$(CONFIG_ARCH_ALPINE) += \
+-	alpine-db.dtb
+-dtb-$(CONFIG_ARCH_ALPINE) += \
+-	alpine-db.dtb
++	alpine-db.dtb \
++	alpine-ts5410dn.dtb
+diff --git a/arch/arm/boot/dts/amazon/alpine.dtsi b/arch/arm/boot/dts/amazon/alpine.dtsi
+index 90bd12feac01..8d33e6393bdc 100644
+--- a/arch/arm/boot/dts/amazon/alpine.dtsi
++++ b/arch/arm/boot/dts/amazon/alpine.dtsi
+@@ -32,6 +32,13 @@ / {
+ 	/* SOC compatibility */
+ 	compatible = "al,alpine";
+ 
++	alpine_wdt_clk: watchdog-clock {
++		compatible = "fixed-clock";
++		#clock-cells = <0>;
++		clock-frequency = <1000000>;
++	};
++
++
+ 	memory {
+ 		device_type = "memory";
+ 		reg = <0 0 0 0>;
+@@ -144,9 +151,41 @@ uart1: serial@fd884000 {
+ 			reg-io-width = <4>;
+ 		};
+ 
+-		/* Internal PCIe Controller */
++		watchdog@fd88c000 {
++			compatible = "arm,sp805", "arm,primecell";
++			reg = <0x0 0xfd88c000 0x0 0x1000>;
++			interrupts = <GIC_SPI 13 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&alpine_wdt_clk>, <&alpine_wdt_clk>;
++			clock-names = "wdog_clk", "apb_pclk";
++		};
++
++		                pcie-external0 {
++                        compatible = "amazon,al-alpine-v2-pcie";
++                        reg = <0x0 0xfb600000 0x0 0x00200000>,
++                              <0x0 0xfd800000 0x0 0x00002000>,
++                              <0x0 0xfd802000 0x0 0x00001000>;
++                        reg-names = "config", "controller", "dbi";
++                        device_type = "pci";
++                        #address-cells = <3>;
++                        #size-cells = <2>;
++                        #interrupt-cells = <1>;
++                        interrupt-parent = <&gic>;
++                        interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH>;
++                        interrupt-map-mask = <0x00 0 0 7>;
++                        interrupt-map = <0x0000 0 0 1 &gic GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>;
++                        ranges = <0x01000000 0x0 0x00010000 0x0 0xe0000000 0x0 0x00010000
++                                  0x02000000 0x0 0xe0010000 0x0 0xe0010000 0x0 0x07ff0000>;
++                        bus-range = <0x00 0xff>;
++                };
++
++/* Internal PCIe Controller */
++		serdes@fd8c0000 {
++			compatible = "annapurna-labs,al-serdes";
++			reg = <0x0 0xfd8c0000 0x0 0x1000>;
++		};
++
+ 		pcie@fbc00000 {
+-			compatible = "pci-host-ecam-generic";
++			compatible = "annapurna-labs,alpine-internal-pcie";
+ 			device_type = "pci";
+ 			#size-cells = <2>;
+ 			#address-cells = <3>;
+@@ -167,6 +206,8 @@ pcie@fbc00000 {
+ 		msix: msix@fbe00000 {
+ 			compatible = "al,alpine-msix";
+ 			reg = <0x0 0xfbe00000 0x0 0x100000>;
++                        interrupt-controller;
++                        #interrupt-cells = <1>;
+ 			msi-controller;
+ 			al,msi-base-spi = <96>;
+ 			al,msi-num-spis = <64>;
+diff --git a/drivers/ata/ahci.c b/drivers/ata/ahci.c
+index 839adb0afea6..7c88cd70bdbc 100644
+--- a/drivers/ata/ahci.c
++++ b/drivers/ata/ahci.c
+@@ -1714,6 +1714,12 @@ static void ahci_pci_save_initial_config(struct pci_dev *pdev,
+ 			   &hpriv->mask_port_map);
+ 	ahci_get_port_mask(&pdev->dev, ahci_mask_port_ext,
+ 			   &hpriv->mask_port_ext);
++        /*
++        * Alpine AHCI 1.3 controllers report an empty port map.
++        * Buffalo's kernel enables all four ports on each controller.
++        */
++        if (pdev->vendor == PCI_VENDOR_ID_AMAZON_ANNAPURNA_LABS && pdev->device == 0x0031)
++                hpriv->saved_port_map = 0xf;
+ 
+ 	ahci_save_initial_config(&pdev->dev, hpriv);
+ }
+diff --git a/drivers/pci/controller/Kconfig b/drivers/pci/controller/Kconfig
+index d246bbe37948..29d40916ef8f 100644
+--- a/drivers/pci/controller/Kconfig
++++ b/drivers/pci/controller/Kconfig
+@@ -144,6 +144,12 @@ config PCI_FTPCI100
+ 	depends on OF
+ 	default ARCH_GEMINI
+ 
++config PCI_HOST_ALPINE_INTERNAL
++        bool "Annapurna Labs Alpine internal PCI host controller"
++        depends on PCI && OF
++        select PCI_HOST_COMMON
++        select IRQ_DOMAIN
++
+ config PCI_HOST_GENERIC
+ 	tristate "Generic PCI host controller"
+ 	depends on OF
+diff --git a/drivers/pci/controller/Makefile b/drivers/pci/controller/Makefile
+index d478743b5142..097c9896b8b9 100644
+--- a/drivers/pci/controller/Makefile
++++ b/drivers/pci/controller/Makefile
+@@ -14,6 +14,7 @@ obj-$(CONFIG_PCIE_RCAR_EP) += pcie-rcar.o pcie-rcar-ep.o
+ obj-$(CONFIG_PCIE_RENESAS_RZG3S_HOST) += pcie-rzg3s-host.o
+ obj-$(CONFIG_PCI_HOST_COMMON) += pci-host-common.o
+ obj-$(CONFIG_PCI_HOST_GENERIC) += pci-host-generic.o
++obj-$(CONFIG_PCI_HOST_ALPINE_INTERNAL) += pci-host-alpine-internal.o
+ obj-$(CONFIG_PCI_HOST_THUNDER_ECAM) += pci-thunder-ecam.o
+ obj-$(CONFIG_PCI_HOST_THUNDER_PEM) += pci-thunder-pem.o
+ obj-$(CONFIG_PCIE_XILINX) += pcie-xilinx.o
+diff --git a/drivers/pci/controller/dwc/pcie-designware.c b/drivers/pci/controller/dwc/pcie-designware.c
+index 12f102f48d5d..f5ea5c461a17 100644
+--- a/drivers/pci/controller/dwc/pcie-designware.c
++++ b/drivers/pci/controller/dwc/pcie-designware.c
+@@ -120,9 +120,18 @@ int dw_pcie_get_resources(struct dw_pcie *pci)
+ 
+ 	if (!pci->dbi_base) {
+ 		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "dbi");
++		if (!res) {
++			dev_err(pci->dev, "missing DBI resource\n");
++			return -EINVAL;
++		}
++		dev_info(pci->dev, "DBI resource: %pR\n", res);
+ 		pci->dbi_base = devm_pci_remap_cfg_resource(pci->dev, res);
+-		if (IS_ERR(pci->dbi_base))
+-			return PTR_ERR(pci->dbi_base);
++		if (IS_ERR_OR_NULL(pci->dbi_base)) {
++			ret = pci->dbi_base ? PTR_ERR(pci->dbi_base) : -ENOMEM;
++			dev_err(pci->dev, "DBI mapping failed: %d\n", ret);
++			return ret;
++		}
++		dev_info(pci->dev, "DBI mapping succeeded\n");
+ 		pci->dbi_phys_addr = res->start;
+ 	}
+ 
+diff --git a/drivers/usb/host/xhci-pci.c b/drivers/usb/host/xhci-pci.c
+index e278db940a58..5bd35774d045 100644
+--- a/drivers/usb/host/xhci-pci.c
++++ b/drivers/usb/host/xhci-pci.c
+@@ -431,6 +431,7 @@ static void xhci_pci_quirks(struct device *dev, struct xhci_hcd *xhci)
+ 	if (pdev->vendor == PCI_VENDOR_ID_RENESAS &&
+ 	    pdev->device == 0x0014) {
+ 		xhci->quirks |= XHCI_ZERO_64B_REGS;
++			xhci->quirks |= XHCI_BROKEN_MSI;
+ 	}
+ 	if (pdev->vendor == PCI_VENDOR_ID_RENESAS &&
+ 	    pdev->device == 0x0015) {

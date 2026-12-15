@@ -1,0 +1,55 @@
+#!/bin/sh
+PATH=/bin:/sbin
+export PATH
+
+mask_prefix() {
+    mask=$1
+    prefix=0
+    partial=0
+    old_ifs=$IFS
+    IFS=.
+    set -- $mask
+    IFS=$old_ifs
+    [ "$#" -eq 4 ] || return 1
+
+    for octet do
+        case "$octet" in
+            255) [ "$partial" -eq 0 ] || return 1; prefix=$((prefix + 8));;
+            254) [ "$partial" -eq 0 ] || return 1; prefix=$((prefix + 7)); partial=1;;
+            252) [ "$partial" -eq 0 ] || return 1; prefix=$((prefix + 6)); partial=1;;
+            248) [ "$partial" -eq 0 ] || return 1; prefix=$((prefix + 5)); partial=1;;
+            240) [ "$partial" -eq 0 ] || return 1; prefix=$((prefix + 4)); partial=1;;
+            224) [ "$partial" -eq 0 ] || return 1; prefix=$((prefix + 3)); partial=1;;
+            192) [ "$partial" -eq 0 ] || return 1; prefix=$((prefix + 2)); partial=1;;
+            128) [ "$partial" -eq 0 ] || return 1; prefix=$((prefix + 1)); partial=1;;
+            0) partial=1;;
+            *) return 1;;
+        esac
+    done
+    echo "$prefix"
+}
+
+case "$1" in
+    deconfig)
+        ip addr flush dev "$interface"
+        ip route del default 2>/dev/null || true
+        ;;
+    bound|renew)
+        prefix=$(mask_prefix "$subnet") || {
+            echo "Invalid DHCP subnet mask: $subnet"
+            exit 1
+        }
+        ip addr flush dev "$interface"
+        ip addr add "$ip/$prefix" dev "$interface" || exit 1
+        ip route del default 2>/dev/null || true
+        for gateway in $router; do
+            ip route add default via "$gateway" dev "$interface"
+            break
+        done
+        : > /etc/resolv.conf
+        for nameserver in $dns; do
+            echo "nameserver $nameserver" >> /etc/resolv.conf
+        done
+        ;;
+esac
+exit 0

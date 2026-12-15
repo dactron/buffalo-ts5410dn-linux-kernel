@@ -1,0 +1,64 @@
+#!/bin/sh
+PATH=/bin:/sbin
+export PATH
+/bin/busybox --install -s /bin
+
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mkdir -p /run /etc/udhcpc /newroot /dev/pts
+/bin/stty sane < /dev/console 2>/dev/null || true
+exec </dev/console >/dev/console 2>&1
+
+echo "Loading Ethernet driver..."
+/bin/insmod /lib/modules/al_eth.ko || {
+    echo "Could not load al_eth.ko; dropping to BusyBox."
+    exec /bin/sh
+}
+
+/bin/ip link set eth0 up 2>/dev/null || true
+echo "Getting DHCP lease..."
+/bin/udhcpc -i eth0 -s /etc/udhcpc/default.script \
+    -p /run/udhcpc.eth0.pid -q -n -t 5 -T 3 || {
+    echo "DHCP failed; dropping to BusyBox."
+    exec /bin/sh
+}
+
+/bin/ip -4 addr show dev eth0 | /bin/grep -q 'inet ' || {
+    echo "No IPv4 address; dropping to BusyBox."
+    exec /bin/sh
+}
+
+echo "Mounting Debian root from 192.168.1.10..."
+mount -t nfs -o vers=4.2,tcp 192.168.1.10:/ /newroot || {
+    echo "NFS mount failed; dropping to BusyBox."
+    exec /bin/sh
+}
+
+[ -x /newroot/sbin/init ] || {
+    echo "Debian /sbin/init is missing; dropping to BusyBox."
+    exec /bin/sh
+}
+
+mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run
+mount -o bind /dev /newroot/dev || {
+    echo "Could not bind /dev; dropping to BusyBox."
+    exec /bin/sh
+}
+mount -t proc proc /newroot/proc || {
+    echo "Could not mount /proc; dropping to BusyBox."
+    exec /bin/sh
+}
+mount -t sysfs sysfs /newroot/sys || {
+    echo "Could not mount /sys; dropping to BusyBox."
+    exec /bin/sh
+}
+mount -t tmpfs tmpfs /newroot/run || {
+    echo "Could not mount /run; dropping to BusyBox."
+    exec /bin/sh
+}
+
+echo "Starting Debian from NFS..."
+exec /bin/busybox switch_root /newroot /sbin/init
+echo "switch_root failed; dropping to BusyBox."
+exec /bin/sh

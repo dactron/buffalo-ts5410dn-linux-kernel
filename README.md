@@ -12,9 +12,25 @@ The build writes four files to `output/<UTC timestamp>/`.
 - `initramfs-trixie-nfs.uImage` — U-Boot ramdisk for a separate Debian NFS root
 - `al_eth.ko` — Ethernet module, also included in the ramdisk
 
-The first three files are used for network boot. The `work/` subdirectory contains intermediate build files.
+## Rebuilds and cleanup
 
-Run `./cleanup.sh` to remove the `work/` directories from all timestamped builds, including failed builds. It keeps the four output files and Docker cache.
+Run `./docker-build.sh` again after changes. Docker reuses the pinned Linux
+checkout and compiled kernel objects in `.build-cache/`. The first run can
+copy a matching older `output/<timestamp>/work/` build. Otherwise it fetches
+the pinned revision. Keep edits in the repository because the build resets
+the cached sources before applying the patch and overlay.
+
+- `./cleanup.sh` removes older builds’ intermediate `work/` directories and keeps the cache.
+- `./cleanup.sh --cache` also removes the kernel cache for a clean rebuild.
+
+Both commands preserve the four finished files in each output directory.
+
+## Software RAID
+
+Linear, RAID0, RAID1, RAID10 and RAID4/5/6 are built into the kernel.
+Use `mdadm` in Debian to manage arrays. Kernel RAID autodetection is disabled.
+This ARM32 build uses 4 KiB pages. Keep each array and filesystem below
+16 TiB. Enabling RAID does not add large-volume support.
 
 ## Boot over TFTP with U-Boot
 

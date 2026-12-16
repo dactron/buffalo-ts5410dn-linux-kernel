@@ -253,3 +253,21 @@ Each disk exposed only partition 3 (13,515,095,023 KiB). IRQ 31 recorded
 with ata5 through ata8 down. Interrupt errors were zero and the supplied
 dmesg error filter returned no matches. MD was disabled. This run covered
 sampled physical reads only. RAID10 remained unassembled.
+
+## SATA geometry and physical rebuild preparation
+
+The board reported partition 3 starting at sector 314574848 with length
+27030190047 sectors on all four disks. All four whole disks reported
+read-only mode after the SATA probe.
+
+The rebuild kernel passed six transitions in all 128 PTE slots. Under
+qemu-arm the 100 GiB scratch check ignored changes just outside the
+32 MiB interval and rejected a corrupt final byte and a short read.
+Synthetic RAID5 parity, rebuild and degraded tests passed again.
+Physical writes and recovery await a board run.
+
+```
+4489796062c4c63d12aa05326044aab964e47b3de7dc5e7d6ec01a1edc8d5340  zImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+fe0fa3fbb681adab6b8c8d1c47cfa566ed8f9e626fc909ec26ccbf4572b3ae34  rebuild-probe.uImage
+```

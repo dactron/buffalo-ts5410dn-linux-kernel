@@ -44,7 +44,7 @@ static unsigned char small_pattern(int stripe, int col, int page)
 	return (0x20 << col) | ((stripe * 13 + page * 7 + col) & 31);
 }
 
-static int seed_small(void)
+static int seed_small(int physical)
 {
 	uint64_t bytes;
 	CHECK(assemble_array(1, 3, WRITE_DEGRADED) == 0);
@@ -69,7 +69,11 @@ static int seed_small(void)
 	CHECK(!failed);
 	CHECK(stop_small() == 0);
 	struct stat st;
-	CHECK(fstat(files[7], &st) == 0 && st.st_blocks == 0);
+	if (!physical)
+		CHECK(fstat(files[7], &st) == 0 && st.st_blocks == 0);
+	else
+		for (off_t pos = 0; pos < SMALL; pos += sizeof(buf))
+			CHECK(verify(files[7], pos, 0) == 0);
 	puts("md1: wrote 96 MiB degraded, loop7 still blank");
 	return 0;
 }
@@ -149,7 +153,7 @@ static int parallel_test(void)
 {
 	puts("Parallel RAID5: degraded md0 writes and md1 replacement recovery");
 	int failed = setup(1) || assemble_array(0, 0, WRITE_DEGRADED) ||
-		     expect_attr(MD "degraded", "1") || seed_array() || seed_small() ||
+		     expect_attr(MD "degraded", "1") || seed_array() || seed_small(0) ||
 		     assemble_array(1, -1, REBUILD);
 	if (failed) {
 		stop_small();

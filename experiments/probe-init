@@ -10,7 +10,11 @@ size=$(od -An -tu4 /proc/self/auxv | awk '{
 }')
 echo "Kernel page size in bytes: ${size:-unknown} (target 16384)"
 /bin/probe-memory || echo "Memory probe failed"
-if [ -x /bin/probe-sata ]; then
+if [ -x /bin/probe-rebuild ]; then
+    echo "Physical RAID5 diagnostic. Read-only preflight."
+    sleep 5
+    mount -t sysfs sysfs /sys && /bin/probe-rebuild || echo "Preflight failed"
+elif [ -x /bin/probe-sata ]; then
     echo "SATA diagnostic. Physical drives present if detected. MD disabled."
     sleep 5
     /bin/probe-sata || echo "SATA probe failed"
@@ -33,7 +37,7 @@ elif [ -x /bin/probe-loop ]; then
         echo "Cannot mount tmpfs, skipping loop probe"
     fi
 fi
-[ -x /bin/probe-sata ] || echo "Diagnostic shell. RAM-only test environment."
+[ -x /bin/probe-sata ] || [ -x /bin/probe-rebuild ] || echo "Diagnostic shell. RAM-only test environment."
 if [ -x /bin/reset-nas ]; then
     echo "Run reset-nas for a hardware reset."
 fi

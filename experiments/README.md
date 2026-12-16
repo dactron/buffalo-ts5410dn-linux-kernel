@@ -351,3 +351,47 @@ Capture the serial log and `cat /proc/partitions`. If disk discovery
 finishes late, rerun `/bin/probe-sata`. Expect four capacities and
 `PASS: direct and buffered reads on four read-only disks`. Agreement
 checks the two read paths at sampled offsets only. Use `reset-nas` to exit.
+
+## Physical RAID5 scratch rebuild
+
+Only use this on the four disposable TS5410DN test drives. This profile
+enables SATA, loop devices and MD RAID5. MD autodetection is disabled.
+It leaves the existing RAID10 partitions unassembled. Boot runs only
+the memory probe and a read-only disk preflight.
+
+```sh
+./experiments/build-probe.sh /absolute/path/to/busybox-static-armhf.deb rebuild
+./experiments/build-kernel.sh rebuild
+(cd output/lpae16/boot-rebuild && sha256sum -c SHA256SUMS)
+sudo mkdir -p /srv/tftp/ts5410-rebuild
+sudo cp output/lpae16/boot-rebuild/* /srv/tftp/ts5410-rebuild/
+```
+
+With the usual U-Boot network settings, check each transfer before booting.
+
+```
+tftpboot 0x08000000 ts5410-rebuild/zImage
+tftpboot 0x07000000 ts5410-rebuild/alpine-ts5410dn.dtb
+tftpboot 0x10000000 ts5410-rebuild/rebuild-probe.uImage
+setenv initrd_high 0xffffffff
+setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=/init
+bootz 0x08000000 0x10000000 0x07000000
+```
+
+After both probes pass, the following command **writes 32 MiB per disk**
+starting at 100 GiB (sectors 209715200 through 209780735 inclusive).
+Partition 3 starts at sector 314574848. Zero contents alone cannot prove
+ownership. Use only with this known scratch layout.
+
+```sh
+/bin/probe-rebuild --write-scratch
+cat /proc/mdstat
+```
+
+The command repeats the geometry and all-zero checks before mapping four
+size-limited loop devices. It writes 96 MiB degraded on md1, rebuilds
+loop7, stops md1, flushes caches and checks data and rotating parity
+across all 128 MiB. On success it restores and checks the original zeros.
+If interrupted or unsuccessful, test patterns may remain. Save the log
+and stop there. A subsequent preflight refuses nonzero ranges. This test
+does not exercise persistent MD metadata or a full 14 TB member rebuild.

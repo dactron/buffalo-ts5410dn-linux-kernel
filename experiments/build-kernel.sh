@@ -11,7 +11,8 @@ case "$profile" in
     ext4) dest=$work/boot-ext4; image=output/ext4-probe.uImage ;;
     raid5) dest=$work/boot-raid5; image=output/raid5-probe.uImage ;;
     sata) dest=$work/boot-sata; image=output/sata-probe.uImage ;;
-    *) echo "Use probe, loop, ext4, raid5 or sata" >&2; exit 1 ;;
+    rebuild) dest=$work/boot-rebuild; image=output/rebuild-probe.uImage ;;
+    *) echo "Use probe, loop, ext4, raid5, sata or rebuild" >&2; exit 1 ;;
 esac
 obj=$work/$profile
 commit=$(cat kernel/commit.txt)
@@ -34,7 +35,10 @@ fi
 git -C "$src" apply --reverse --check "$patch"
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 config=$PWD/experiments/probe.config
-if [[ $profile == sata ]]; then
+if [[ $profile == rebuild ]]; then
+    cat "$config" experiments/{sata,loop,raid5}.config | sed "s/MIN_COUNT=1$/MIN_COUNT=8/" | awk '!seen[$0]++' > "$work/rebuild.config"
+    config=$work/rebuild.config
+elif [[ $profile == sata ]]; then
     cat "$config" experiments/sata.config > "$work/sata.config"
     config=$work/sata.config
 elif [[ $profile != probe ]]; then
@@ -57,11 +61,11 @@ if [[ $profile == probe ]] && grep -qx CONFIG_BLOCK=y "$obj/.config"; then
     echo "Unexpected block support" >&2
     exit 1
 fi
-if [[ $profile != raid5 ]] && grep -qx CONFIG_MD=y "$obj/.config"; then
+if [[ $profile != raid5 && $profile != rebuild ]] && grep -qx CONFIG_MD=y "$obj/.config"; then
     echo "Unexpected MD support" >&2
     exit 1
 fi
-if [[ $profile != sata ]] && grep -Eq '^CONFIG_(ATA|SCSI)=y' "$obj/.config"; then
+if [[ $profile != sata && $profile != rebuild ]] && grep -Eq '^CONFIG_(ATA|SCSI)=y' "$obj/.config"; then
     echo "Unexpected disk support" >&2
     exit 1
 fi

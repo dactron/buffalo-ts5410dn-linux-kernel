@@ -9,7 +9,8 @@ case ${2:-probe} in
     ext4) image=output/ext4-probe.uImage ;;
     raid5) image=output/raid5-probe.uImage ;;
     sata) image=output/sata-probe.uImage ;;
-    *) echo "Use probe, loop, ext4, raid5 or sata" >&2; exit 1 ;;
+    rebuild) image=output/rebuild-probe.uImage ;;
+    *) echo "Use probe, loop, ext4, raid5, sata or rebuild" >&2; exit 1 ;;
 esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -31,6 +32,7 @@ arm-linux-gnueabihf-gcc -static -O2 -Wall -Wl,-z,max-page-size=16384 \
 python3 experiments/check-pages.py 16 "$root/bin/probe-memory"
 if [[ ${2:-probe} != probe ]]; then
     install -m755 experiments/reset-nas "$root/bin/reset-nas"
+    if [[ $2 == rebuild ]]; then mkdir "$root/sys"; fi
     if [[ $2 == ext4 || $2 == raid5 ]]; then
         mkdir "$root/mnt" "$root/sys"
         python3 experiments/make-ext4.py "$root/ext4.pack" "$2"

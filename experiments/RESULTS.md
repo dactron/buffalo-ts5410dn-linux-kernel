@@ -191,3 +191,19 @@ After run five, /proc/mdstat listed no active arrays or unused devices.
 MemAvailable was 3943680 kB and Dirty and Writeback were both zero.
 The supplied dmesg filter returned no matches. The serial log still showed
 the read-only MD and legacy deletion messages described above.
+
+## Parallel probe preparation (host only)
+
+The ARM verifier under qemu-arm accepted a synthetic 32 MiB replacement
+and checked all four 32 MiB member images. It rejected a blank replacement
+and a corrupted final byte. The independent three-member XOR check
+detected injected corruption at the 32 TiB + 512 MiB sample. Earlier
+synthetic degraded reads, PTE checks, e2fsck and seed reads passed again.
+The RAID5 kernel and DTB were unchanged. Simultaneous MD recovery and
+degraded ext4 writes await a hardware run.
+
+Replacement ramdisk (2044771 bytes)
+
+```
+003ddb14abe6e60347ac8adec59636bfab0f5160f62716f29c3c2b156a62a18a  raid5-probe.uImage
+```

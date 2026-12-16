@@ -15,6 +15,14 @@ with tempfile.TemporaryDirectory() as work:
 #undef main
 int main(int argc, char **argv) {
     if (argc == 2) return verify_reads(atoi(argv[1]));
+    if (argc == 6) {
+        for (int i = 0; i < 4; i++) files[i+4] = atoi(argv[i+2]);
+        return verify_small();
+    }
+    if (argc == 4) {
+        for (int i = 1; i < 4; i++) files[i] = atoi(argv[i]);
+        return verify_survivors();
+    }
     if (argc != 5) return 2;
     for (int i = 0; i < 4; i++) files[i] = atoi(argv[i+1]);
     return check_members();
@@ -50,6 +58,53 @@ int main(int argc, char **argv) {
         for j in range(0, 65536, 4096):
             write(n-4+i, j, [16*i+x for x in (2, 3, 5)])
     check().check_returncode()
+
+    def survivors():
+        return subprocess.run(["qemu-arm", exe, *map(str, members[1:])],
+                              pass_fds=members[1:], capture_output=True)
+
+    survivors().check_returncode()
+    # Corrupt the parity member for the file above 32 TiB.
+    stripe, rem = divmod((32 << 40) + (1 << 29), 196608)
+    disk = members[3 - stripe % 4]
+    pos = stripe * 65536 + rem % 65536
+    saved = os.pread(disk, 1, pos)
+    os.pwrite(disk, b"\xff", pos)
+    if survivors().returncode != 1:
+        raise RuntimeError("Missed bad parity for omitted slot 0")
+    os.pwrite(disk, saved, pos)
+    print("Three-member XOR check passed and rejected bad parity above 32 TiB")
+
+    small = [os.memfd_create("small") for _ in range(4)]
+
+    def rebuilt():
+        return subprocess.run(["qemu-arm", exe, "small", *map(str, small)],
+                              pass_fds=small, capture_output=True)
+
+    # Fill three members using an explicit disk rotation. Reconstruct the
+    # replacement independently by XORing their chunks.
+    for stripe in range(512):
+        order = ((0, 1, 2, 3), (3, 0, 1, 2), (2, 3, 0, 1), (1, 2, 3, 0))[stripe % 4]
+        chunks = [0] * 4
+        for col, disk in enumerate(order[:3]):
+            base = (32, 64, 128)[col]
+            chunk = b"".join(bytes([base + (stripe*13 + page*7 + col) % 32])*4096
+                             for page in range(16))
+            chunks[disk] = int.from_bytes(chunk, "little")
+        chunks[order[3]] = chunks[0] ^ chunks[1] ^ chunks[2] ^ chunks[3]
+        for disk in range(3):
+            os.pwrite(small[disk], chunks[disk].to_bytes(65536, "little"), stripe*65536)
+    os.ftruncate(small[3], 32 << 20)
+    if rebuilt().returncode != 1:
+        raise RuntimeError("Blank replacement accepted")
+    for pos in range(0, 32 << 20, 65536):
+        a, b, c = [int.from_bytes(os.pread(f, 65536, pos), "little") for f in small[:3]]
+        os.pwrite(small[3], (a ^ b ^ c).to_bytes(65536, "little"), pos)
+    rebuilt().check_returncode()
+    os.pwrite(small[3], b"\x00", (32 << 20) - 1)
+    if rebuilt().returncode != 1:
+        raise RuntimeError("Missed corruption at end of replacement")
+    print("Full synthetic rebuild accepted, blank and damaged replacements rejected")
 
     # Build sparse logical views using only the other three synthetic disks.
     # This exercises the ARM verifier independently of Linux MD.

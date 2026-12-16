@@ -10,7 +10,10 @@
 #define CAPACITY (STRIPES * 3 * CHUNK)
 #define IMAGE (38LL << 40)
 
-static int files[4], loops[4];
+#define SMALL (32LL << 20)
+#define MD1 "/sys/block/md1/md/"
+static int files[8], loops[8];
+static int small_created;
 static int created, mounted;
 
 static int put(const char *path, const char *value)
@@ -25,7 +28,7 @@ static int put(const char *path, const char *value)
 	return close(fd);
 }
 
-static int setup(void)
+static int setup(int parallel)
 {
 	struct statfs fs;
 	char path[128];
@@ -34,12 +37,20 @@ static int setup(void)
 	CHECK(statfs("/tmp", &fs) == 0 && fs.f_type == TMPFS_MAGIC);
 	CHECK(statfs("/sys", &fs) == 0 && fs.f_type == SYSFS_MAGIC);
 	CHECK(statfs(DIR, &fs) == 0 && fs.f_type != EXT4_SUPER_MAGIC);
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < (parallel ? 8 : 4); i++) {
+		off_t length = i < 4 ? MEMBER : SMALL;
+		if (i >= 4) {
+			int ctl = open("/dev/loop-control", O_RDWR);
+			CHECK(ctl >= 0);
+			int index = ioctl(ctl, LOOP_CTL_ADD, i);
+			CHECK(index == i || (index < 0 && errno == EEXIST));
+			CHECK(close(ctl) == 0);
+		}
 		char name[] = "/tmp/member-XXXXXX";
 		struct stat st;
 		files[i] = mkstemp(name);
 		CHECK(files[i] >= 0 && unlink(name) == 0);
-		CHECK(ftruncate(files[i], MEMBER) == 0);
+		CHECK(ftruncate(files[i], length) == 0);
 		snprintf(path, sizeof(path), "/dev/loop%d", i);
 		int writer = open(path, O_RDWR);
 		CHECK(writer >= 0 && fstat(writer, &st) == 0);
@@ -48,7 +59,7 @@ static int setup(void)
 		CHECK(ioctl(writer, LOOP_CONFIGURE, &cfg) == 0);
 		loops[i] = open(path, O_RDONLY);
 		CHECK(loops[i] >= 0 && close(writer) == 0);
-		CHECK(ioctl(loops[i], BLKGETSIZE64, &bytes) == 0 && bytes == MEMBER);
+		CHECK(ioctl(loops[i], BLKGETSIZE64, &bytes) == 0 && bytes == (uint64_t)length);
 	}
 	return 0;
 }
@@ -56,37 +67,60 @@ static int setup(void)
 /* The four loop handles stay open between runs. Reassemble with the
  * original slot numbers, leaving the omitted device entirely out of MD.
  */
-static int assemble(int missing)
+enum mode { HEALTHY, READ_DEGRADED, WRITE_DEGRADED, REBUILD };
+
+static int assemble_array(int small, int missing, enum mode mode)
 {
 	char path[128], value[64], size[32];
-	CHECK(put("/sys/module/md_mod/parameters/new_array", "md0") == 0);
-	created = 1;
-	CHECK(put(MD "metadata_version", "none") == 0);
-	CHECK(put(MD "level", "raid5") == 0);
-	CHECK(put(MD "raid_disks", "4") == 0);
-	CHECK(put(MD "layout", "2") == 0);
-	CHECK(put(MD "chunk_size", "65536") == 0);
-	snprintf(size, sizeof(size), "%lld", STRIPES * CHUNK / 1024);
-	CHECK(put(MD "component_size", size) == 0);
+	int base = small ? 4 : 0;
+	const char *md = small ? MD1 : MD;
+	CHECK(put("/sys/module/md_mod/parameters/new_array", small ? "md1" : "md0") == 0);
+	if (small)
+		small_created = 1;
+	else
+		created = 1;
+	snprintf(size, sizeof(size), "%lld", (small ? SMALL : STRIPES * CHUNK) / 1024);
+	const char *attrs[][2] = {
+		{"metadata_version", "none"}, {"level", "raid5"}, {"raid_disks", "4"},
+		{"layout", "2"}, {"chunk_size", "65536"}, {"component_size", size}
+	};
+	for (size_t j = 0; j < sizeof(attrs)/sizeof(attrs[0]); j++) {
+		snprintf(path, sizeof(path), "%s%s", md, attrs[j][0]);
+		CHECK(put(path, attrs[j][1]) == 0);
+	}
 	for (int i = 0; i < 4; i++) {
 		struct stat st;
 		if (i == missing)
 			continue;
-		CHECK(fstat(loops[i], &st) == 0);
+		int disk = base + i;
+		CHECK(fstat(loops[disk], &st) == 0);
 		snprintf(value, sizeof(value), "7:%u", minor(st.st_rdev));
-		CHECK(put(MD "new_dev", value) == 0);
-		snprintf(path, sizeof(path), MD "dev-loop%d/size", i);
+		snprintf(path, sizeof(path), "%snew_dev", md);
+		CHECK(put(path, value) == 0);
+		snprintf(path, sizeof(path), "%sdev-loop%d/size", md, disk);
 		CHECK(put(path, size) == 0);
-		snprintf(path, sizeof(path), MD "dev-loop%d/slot", i);
+		snprintf(path, sizeof(path), "%sdev-loop%d/slot", md, disk);
 		snprintf(value, sizeof(value), "%d", i);
 		CHECK(put(path, value) == 0);
+		/* Slot assignment marks the member in sync. Explicitly invalidate
+		 * every sector of the new replacement before starting MD.
+		 */
+		if (mode == REBUILD && i == 3)
+			CHECK(put(MD1 "dev-loop7/recovery_start", "0") == 0);
 	}
-	/* Initially all members are zero. Later assemblies follow a clean
-	 * unmount, MD stop and independent parity checks on this same set.
+	/* Only use on fresh zeroed members or after a clean stop. The
+	 * replacement's recovery_start is independent of array resync.
 	 */
-	CHECK(put(MD "resync_start", "none") == 0);
-	CHECK(put(MD "array_state", missing < 0 ? "active" : "readonly") == 0);
+	snprintf(path, sizeof(path), "%sresync_start", md);
+	CHECK(put(path, "none") == 0);
+	snprintf(path, sizeof(path), "%sarray_state", md);
+	CHECK(put(path, mode == READ_DEGRADED ? "readonly" : "active") == 0);
 	return 0;
+}
+
+static int assemble(int missing)
+{
+	return assemble_array(0, missing, missing < 0 ? HEALTHY : READ_DEGRADED);
 }
 
 static int stop_array(void)
@@ -108,7 +142,7 @@ static unsigned char pattern(int stripe, int data)
 	return 1 + stripe * 16 + (1 << data);
 }
 
-static int exercise_array(void)
+static int seed_array(void)
 {
 	uint64_t bytes;
 	int writer = open(DEV, O_RDWR);
@@ -127,6 +161,11 @@ static int exercise_array(void)
 		}
 	CHECK(fsync(writer) == 0 && ioctl(writer, BLKFLSBUF, 0) == 0);
 	CHECK(close(writer) == 0);
+	return 0;
+}
+
+static int exercise_files(void)
+{
 	int dev = open(DEV, O_RDONLY);
 	CHECK(dev >= 0);
 	int result = run_ext4(DEV, dev, dev);
@@ -240,14 +279,18 @@ static int degraded(int missing)
 	return 0;
 }
 
+#include "raid5-parallel.h"
+
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "--parallel"))
+		return parallel_test();
 	if (argc > 2 || (argc == 2 && strcmp(argv[1], "--degraded"))) {
-		fprintf(stderr, "Usage: probe-raid5 [--degraded]\n");
+		fprintf(stderr, "Usage: probe-raid5 [--degraded|--parallel]\n");
 		return 2;
 	}
 	puts("RAID5 probe v2: kernel-managed MD teardown");
-	int failed = setup() || assemble(-1) || exercise_array();
+	int failed = setup(0) || assemble(-1) || seed_array() || exercise_files();
 	CHECK(stop_array() == 0);
 	CHECK(!failed);
 	CHECK(check_members() == 0);

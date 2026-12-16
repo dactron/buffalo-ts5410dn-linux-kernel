@@ -208,7 +208,7 @@ Build with the ext4 test dependencies. Use this profile only in the
 dedicated RAM-only diagnostic environment. It creates md0 via sysfs
 and attaches four fresh 14,000,000,000,000-byte sparse tmpfs files
 through loop0 to loop3. The kernel omits SATA, SCSI, NVMe, MD
-autodetection and networking. The backing files share a 256 MiB tmpfs.
+autodetection and networking. The backing files share a 512 MiB tmpfs.
 
 ```bash
 ./experiments/build-probe.sh "$HOME/src/ts5410-repro/vendor/busybox/busybox-static-armhf.deb" raid5
@@ -254,7 +254,7 @@ Only a board run exercises the actual kernel MD path.
 
 ### Degraded RAID5 reads
 
-The RAID5 ramdisk now starts `/bin/probe-raid5 --degraded`. The initial
+Run `/bin/probe-raid5 --degraded` for the read-only test. The initial
 healthy pass is a prerequisite. The probe retains all four RAM-backed
 loop devices and reassembles md0 read-only four times. Each assembly
 omits one different member and keeps the original slot numbers. Before
@@ -274,3 +274,44 @@ Run `/bin/probe-raid5 --degraded` to repeat with fresh members, or
 `/bin/probe-raid5` for the healthy baseline only. This simulates a
 missing drive at clean assembly. Live failure, degraded writes, rebuilds,
 persistent metadata and physical drives remain outside this test.
+
+### Concurrent degraded writes and replacement recovery
+
+The current RAID5 ramdisk automatically runs `/bin/probe-raid5 --parallel`.
+Use the RAID5 build and TFTP instructions above. For an existing degraded
+v2 installation only raid5-probe.uImage changed. Run only on the dedicated
+diagnostic kernel. The probe creates two volatile arrays without MD
+superblocks, using anonymous files on tmpfs. The loop-control device
+allocates the four additional loop devices on demand.
+
+* md0 uses three sparse 14 TB members with slot 0 missing. The probe
+  seeds the 38 TiB image through the degraded array. All three mapped
+  test blocks belong to the absent slot, so the writes depend on parity.
+* md1 starts with three 32 MiB members and a missing slot 3. The probe
+  writes known patterns across the entire 96 MiB logical device, stops
+  the array, and attaches an unused, blank loop7 at slot 3. Setting
+  recovery_start to sector zero requests reconstruction of the entire
+  replacement. This is a cold replacement after a clean stop.
+
+The probe limits md1 recovery to 4096 KiB/s to allow time for overlap.
+While the MD kernel thread recovers md1, userspace writes the ext4 files
+on md0 and verifies them after a read-only remount. The probe checks for
+recovery before and after the ext4 exercise. It stops md0, independently
+XORs the surviving member blocks, reassembles read-only and checks the
+files, high offsets and four final stripes again.
+
+For md1 the probe requires completed recovery, zero degraded members
+and the replacement in sync. After stopping MD it verifies all 128 MiB
+of physical member contents, including the rotating parity blocks.
+The combined pass requires both checks and observed overlap.
+
+```text
+PASS: degraded writes, survivor XOR and fresh 38 TiB ext4 reads
+PASS: full 32 MiB replacement rebuild, all data and parity verified
+PASS: concurrent degraded writes and RAID5 rebuild
+```
+
+Save the serial output and `cat /proc/mdstat` after completion. A missing
+combined pass can indicate a timing issue even when the data checks pass.
+This does not exercise a 14 TB rebuild, persistent metadata, physical
+drive removal, SATA or power loss.

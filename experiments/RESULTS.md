@@ -560,3 +560,21 @@ On-device allocation and checkpoint verification are pending.
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 7689396847ac2038b4f34462ea35cc024a01d905c0a118b6b8fd39b29370b267  zImage
 ```
+
+### TS5410DN alloc4k boot run
+
+The first hardware run passed on sparse tmpfs RAID5. The EFBIG control
+behaved as expected. Fresh files had these inode numbers and 4 KiB extent
+starts after clean unmount and MD stop.
+
+| Window | Inode | Physical filesystem block |
+| --- | ---: | ---: |
+| 0 | 257 | 8454144 |
+| 1 | 131329 | 4303421440 |
+| 2 | 262401 | 8598388736 |
+
+Raw allocation bitmaps, extents, directories, file data and parity passed.
+Both fresh read-only assemblies reported the MD read-only superblock warning
+and verified the saved links, fresh files and seed contents. MD stopped after
+each pass. This run used controlled allocation goals and a clean checkpoint.
+Unrestricted placement, crash replay and physical storage remain untested.

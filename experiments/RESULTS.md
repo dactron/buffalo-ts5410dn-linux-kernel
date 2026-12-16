@@ -547,3 +547,16 @@ The first hardware run passed on a 38 TiB ext4 fixture over sparse tmpfs RAID5 w
 The stop-on-failure loop completed iteration 10. The EFBIG control, direct I/O, raw directory and file parity checks and both fresh assemblies passed. Afterward /proc/mdstat listed no arrays or unused members. free -m reported 22 MiB used, 3778 MiB available and zero swap. The supplied kernel error filter returned no matches.
 
 The fixture prepositions directory blocks and links existing group-zero files. The next allocation test needs independent evidence of new inode and extent placement. Check inode table and bitmap locations separately from data extents, verify allocation bits after clean shutdown, and compare the reassembled file contents and member parity. Keep this on sparse RAM members.
+
+### alloc4k host validation
+
+The isolated 4 KiB baseline build and fixture e2fsck passed. QEMU ARM accepted
+synthetic allocation records and rejected changes to either bitmap, the high
+extent bits, data and parity. The dir4k and RAID5 host regressions passed.
+On-device allocation and checkpoint verification are pending.
+
+```
+18ae04fb5440a9adfa43c968103f2a6a69017d61bfca40d45aa8039d00c8768d  alloc4k.uImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+7689396847ac2038b4f34462ea35cc024a01d905c0a118b6b8fd39b29370b267  zImage
+```

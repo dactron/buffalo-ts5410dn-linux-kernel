@@ -123,3 +123,25 @@ cat experiments/dir4k.uboot
 ```
 
 Keep the AHCI blacklist and ts5410_dir4k=1 together. The test uses an internal journal below 16 TiB. The three preallocated directory blocks start at 768 MiB plus 0, 16 and 32 TiB. The experimental writable high mappings are limited to the two upper directory locations. The probe links existing files, renames the links, removes temporary entries and syncs each directory. It checks raw directory records and parity after MD stops, then checks the saved links and contents on two fresh read-only assemblies. Repeat with /bin/probe-raid5 --dir4k in this image only. General allocation, crash replay and physical disks remain outside this test.
+
+### Fresh allocation at controlled locations
+
+Build with `experiments/build-ro4k.sh alloc4k`. Install the three files from
+`output/lpae16/boot-alloc4k/` under `/srv/tftp/ts5410-alloc4k/` and use
+`experiments/alloc4k.uboot` with the AHCI blacklist intact. The initramfs
+runs `/bin/probe-raid5 --alloc4k` on sparse tmpfs members.
+
+Each win directory gets a fresh 4096-byte file created with O_EXCL. The probe
+selects the first inode of groups 16, 8208 and 16400 through inode_goal.
+The test kernel requests one free 64 KiB cluster at group block offset 65536
+using the ext4 goal-only allocator path. The data blocks lie 32 GiB + 256 MiB
+into each 16 TiB window. The fixture uses 16 inodes per group and places
+the three groups' block bitmaps, inode bitmaps and inode tables at group
+offsets 0, 16 and 32. The host checks these locations and initially free bits.
+
+After fsync, clean unmount and MD stop, the probe checks the two bitmap bits,
+the inode and its inline extent, file bytes and RAID5 parity from the members.
+Two read-only assemblies must reopen each fresh file by name and verify its
+inode, length and contents. The writable high mappings allow only the existing
+directory block and the 48 flex-group metadata blocks in each upper window.
+Arbitrary placement, journal replay and physical disks remain outside this test.

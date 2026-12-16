@@ -33,6 +33,7 @@ static int overwrite_files(const char *dir)
 }
 
 #include "raid5-dir4k.h"
+#include "raid5-alloc4k.h"
 
 static int overwrite_array(int dirs)
 {
@@ -42,6 +43,8 @@ static int overwrite_array(int dirs)
 	CHECK(overwrite_files(DIR) == 0);
 	if (dirs)
 		CHECK(directory_links(DIR, 1) == 0);
+	if (dirs == 2)
+		CHECK(allocation_files(1) == 0);
 	CHECK(umount(DIR) == 0);
 	mounted = 0;
 	CHECK(stop_array() == 0);
@@ -52,6 +55,8 @@ static int overwrite_array(int dirs)
 			CHECK(check_directory_stripe(i) == 0);
 		puts("PASS: three raw directories and RAID5 parity after MD stop");
 	}
+	if (dirs == 2)
+		CHECK(check_allocations() == 0);
 	puts("PASS: ext4 overwrites, raw member data and parity after MD stop");
 	return 0;
 }
@@ -69,9 +74,11 @@ static int read_window_files(int windows)
 		fd = open(path, O_RDONLY);
 		CHECK(fd >= 0 && verify(fd, 0, (windows >= 2 ? 0xa0 : 0x30)+i) == 0 && close(fd) == 0);
 	}
-	if (windows == 3) {
+	if (windows >= 3) {
 		CHECK(directory_links(DIR, 0) == 0);
 		puts("PASS: saved links and file contents after reassembly");
+		if (windows == 4)
+			CHECK(allocation_files(0) == 0);
 	}
 	CHECK(umount(DIR) == 0);
 	mounted = 0;
@@ -121,7 +128,7 @@ static int direct_array(int windows)
 	if (!windows)
 		return 0;
 	if (windows >= 2)
-		CHECK(overwrite_array(windows == 3) == 0);
+		CHECK(overwrite_array(windows - 2) == 0);
 	for (int pass = 0; pass < 2; pass++) {
 		int ro = 0;
 		CHECK(stop_array() == 0);

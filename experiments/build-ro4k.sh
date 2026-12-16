@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=${1:-ro4k}
-[[ $profile == ro4k || $profile == write4k || $profile == dir4k ]]
+[[ $profile == ro4k || $profile == write4k || $profile == dir4k || $profile == alloc4k ]]
 work=$PWD/output/lpae16
 src=$work/linux4k
 obj=$work/ro4k
@@ -23,10 +23,15 @@ if [[ $profile != ro4k ]]; then
     extra=$PWD/experiments/arm4k-write.patch
     git -C "$src" apply "$extra"
     trap 'git -C "$src" apply -R "$extra"' EXIT
-    if [[ $profile == dir4k ]]; then
+    if [[ $profile == dir4k || $profile == alloc4k ]]; then
         dirs=$PWD/experiments/arm4k-dir.patch
         git -C "$src" apply "$dirs"
         trap 'git -C "$src" apply -R "$dirs"; git -C "$src" apply -R "$extra"' EXIT
+        if [[ $profile == alloc4k ]]; then
+            alloc=$PWD/experiments/arm4k-alloc.patch
+            git -C "$src" apply "$alloc"
+            trap 'git -C "$src" apply -R "$alloc"; git -C "$src" apply -R "$dirs"; git -C "$src" apply -R "$extra"' EXIT
+        fi
     fi
 fi
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-

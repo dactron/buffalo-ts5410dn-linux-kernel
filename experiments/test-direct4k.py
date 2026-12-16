@@ -1,5 +1,6 @@
 """Exercise the ARM control's address checks using disposable sparse files."""
 import os
+import struct
 from pathlib import Path
 import subprocess
 import tempfile
@@ -15,8 +16,9 @@ with tempfile.TemporaryDirectory() as work:
 #include "probe-raid5.c"
 #undef main
 int main(int argc, char **argv) {
-    if (argc == 5) {
+    if (argc == 5 || argc == 6) {
         for (int i = 0; i < 4; i++) files[i] = atoi(argv[i+1]);
+        if (argc == 6) return check_allocations();
         for (int i = 0; i < 3; i++) CHECK(check_directory_stripe(i) == 0);
         return 0;
     }
@@ -64,7 +66,7 @@ int main(int argc, char **argv) {
     os.ftruncate(fd, 0)
     os.ftruncate(fd, 38 << 40)
     run("u").check_returncode()
-    if profile in ("write4k", "dir4k"):
+    if profile in ("write4k", "dir4k", "alloc4k"):
         slots = [Path(work) / f"slot{i}" for i in range(3)]
         for i, path in enumerate(slots):
             path.write_bytes(bytes([0x30+i])*4096)
@@ -73,7 +75,7 @@ int main(int argc, char **argv) {
             assert path.read_bytes() == bytes([0xa0+i])*4096
         assert run("f").returncode == 1
         print("ARM overwrite and wrong-seed rejection passed")
-    if profile == "dir4k":
+    if profile in ("dir4k", "alloc4k"):
         for i in range(3):
             (Path(work) / f"win{i}").mkdir()
             block = subprocess.check_output(["debugfs", "-R", f"blocks /win{i}",
@@ -105,12 +107,60 @@ int main(int argc, char **argv) {
             os.pwrite(members[disk], b"X", stripe*65536+8)
         assert check_dirs().returncode == 1
         print("ARM directory links, member placement and parity checks passed")
-    if profile in ("ro4k", "write4k", "dir4k"):
+    if profile in ("ro4k", "write4k", "dir4k", "alloc4k"):
         assert os.pread(fd, 16, 1024+120).rstrip(b"\0") == ("ts5410-"+profile).encode()
         assert "--"+profile in (Path(work) / "init").read_text()
         for i in range(3):
             block = subprocess.check_output(["debugfs", "-R", f"blocks /slot{i}",
                                              f"/proc/self/fd/{fd}"], pass_fds=(fd,))
             assert int(block) == (i << 32) + 131072
+    if profile == "alloc4k":
+        def stripe(block, payload, parity=True):
+            chunk, offset = divmod(block, 16)
+            row, index = divmod(chunk, 3)
+            pos = row*65536 + offset*4096
+            p = 3 - row % 4
+            os.pwrite(members[(p+1+index) % 4], payload, pos)
+            if parity:
+                xor = 0
+                for disk in range(4):
+                    if disk != p:
+                        xor ^= int.from_bytes(os.pread(members[disk], 4096, pos), "little")
+                os.pwrite(members[p], xor.to_bytes(4096, "little"), pos)
+
+        def allocations():
+            return subprocess.run(["qemu-arm", exe, *map(str, members), "alloc"],
+                                  pass_fds=members, capture_output=True)
+
+        sb = os.pread(fd, 1024, 1024)
+        assert struct.unpack_from("<III", sb, 32) == (524288, 32768, 16)
+        assert struct.unpack_from("<H", sb, 88)[0] == 256
+        for i in range(3):
+            group = 16 + 8192*i
+            base = group << 19
+            desc = os.pread(fd, 64, 4096+64*group)
+            for k in range(3):
+                lo, hi = (struct.unpack_from("<I", desc, off+4*k)[0] for off in (0, 32))
+                assert (hi << 32 | lo) == base+16*k
+            assert not os.pread(fd, 1, base*4096+512)[0] & 1
+            assert not os.pread(fd, 1, (base+16)*4096)[0] & 1
+            stripe(base, bytes(512)+bytes([1]))
+            stripe(base+16, bytes([1]))
+            inode = bytearray(256)
+            struct.pack_into("<H2xI", inode, 0, 0o100600, 4096)
+            struct.pack_into("<H", inode, 26, 1)
+            struct.pack_into("<HHH6xIHHI", inode, 40, 0xf30a, 1, 4, 0, 1, i, 8454144)
+            stripe(base+32, inode)
+            stripe(base+65536, bytes([0xc0+i])*4096)
+        allocations().check_returncode()
+        for block, offset, value in [(base, 512, 1), (base+16, 0, 1),
+                                     (base+32, 58, 2), (base+65536, 0, 0xc2)]:
+            stripe(block, bytes(offset+1) if block != base+32 else inode[:58]+bytes(1))
+            assert allocations().returncode == 1
+            stripe(block, inode if block == base+32 else bytes(offset)+bytes([value]))
+        allocations().check_returncode()
+        stripe(base+16, bytes([3]), parity=False)
+        assert allocations().returncode == 1
+        print("ARM allocation checks rejected bad bitmaps, extent, data and parity")
     subprocess.run(["e2fsck", "-fn", f"/proc/self/fd/{fd}"], pass_fds=(fd,), check=True)
     print("ARM unpack and three seed reads passed on the 38 TiB fixture")

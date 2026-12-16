@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-directories = sys.argv[2:] == ["dir4k"]
+directories = sys.argv[2:] in (["dir4k"], ["alloc4k"])
 overwrite = directories or sys.argv[2:] == ["write4k"]
 windows = overwrite or sys.argv[2:] == ["ro4k"]
 SIZE = (38 if windows or sys.argv[2:] == ["raid5"] else 40) << 40

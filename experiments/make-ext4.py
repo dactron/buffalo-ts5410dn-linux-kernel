@@ -1,4 +1,4 @@
-"""Pack only populated 4 KiB blocks of a disposable 40 TiB ext4 image."""
+"""Pack only populated 4 KiB blocks of a disposable ext4 image."""
 import errno
 import os
 import struct
@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-SIZE = 40 << 40
+SIZE = (38 if sys.argv[2:] == ["raid5"] else 40) << 40
 BLOCK = 4096
 fd = os.memfd_create("ext4-probe")
 os.ftruncate(fd, SIZE)

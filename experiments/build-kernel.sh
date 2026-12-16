@@ -9,7 +9,8 @@ case "$profile" in
     probe) dest=$work/boot; image=output/page-probe.uImage ;;
     loop) dest=$work/boot-loop; image=output/loop-probe.uImage ;;
     ext4) dest=$work/boot-ext4; image=output/ext4-probe.uImage ;;
-    *) echo "Use probe, loop or ext4" >&2; exit 1 ;;
+    raid5) dest=$work/boot-raid5; image=output/raid5-probe.uImage ;;
+    *) echo "Use probe, loop, ext4 or raid5" >&2; exit 1 ;;
 esac
 obj=$work/$profile
 commit=$(cat kernel/commit.txt)
@@ -35,8 +36,12 @@ config=$PWD/experiments/probe.config
 if [[ $profile != probe ]]; then
     cat "$config" experiments/loop.config > "$work/$profile.config"
     config=$work/$profile.config
-    if [[ $profile == ext4 ]]; then
+    if [[ $profile == ext4 || $profile == raid5 ]]; then
         cat experiments/ext4.config >> "$config"
+    fi
+    if [[ $profile == raid5 ]]; then
+        sed -i 's/^CONFIG_BLK_DEV_LOOP_MIN_COUNT=1$/CONFIG_BLK_DEV_LOOP_MIN_COUNT=4/' "$config"
+        cat experiments/raid5.config >> "$config"
     fi
 fi
 make -C "$src" O="$obj" KCONFIG_ALLCONFIG="$config" allnoconfig
@@ -48,7 +53,11 @@ if [[ $profile == probe ]] && grep -qx CONFIG_BLOCK=y "$obj/.config"; then
     echo "Unexpected block support" >&2
     exit 1
 fi
-if grep -Eq '^CONFIG_(ATA|SCSI|MD|BLK_DEV_NVME|NET|KUSER_HELPERS|THUMB2_KERNEL)=y' "$obj/.config"; then
+if [[ $profile != raid5 ]] && grep -qx CONFIG_MD=y "$obj/.config"; then
+    echo "Unexpected MD support" >&2
+    exit 1
+fi
+if grep -Eq '^CONFIG_(ATA|SCSI|MD_AUTODETECT|BLK_DEV_NVME|NET|KUSER_HELPERS|THUMB2_KERNEL)=y' "$obj/.config"; then
     echo "Unexpected probe configuration" >&2
     exit 1
 fi

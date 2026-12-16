@@ -201,3 +201,52 @@ with `/bin/probe-ext4` after success. On failure capture the serial log
 and dmesg. The shell includes `reset-nas`. No physical disks are involved.
 This covers selected extents and a clean remount. It does not test a
 full filesystem, crash recovery, other allocation layouts or real RAID.
+
+## Four-member RAID5 test
+
+Build with the ext4 test dependencies. Use this profile only in the
+dedicated RAM-only diagnostic environment. It creates md0 via sysfs
+and attaches four fresh 14,000,000,000,000-byte sparse tmpfs files
+through loop0 to loop3. The kernel omits SATA, SCSI, NVMe, MD
+autodetection and networking. The backing files share a 256 MiB tmpfs.
+
+```bash
+./experiments/build-probe.sh "$HOME/src/ts5410-repro/vendor/busybox/busybox-static-armhf.deb" raid5
+./experiments/build-kernel.sh raid5
+python3 experiments/test-raid5.py
+(cd output/lpae16/boot-raid5 && sha256sum -c SHA256SUMS)
+```
+
+Copy the three boot files from `output/lpae16/boot-raid5/` to
+`ts5410-experiment/` on the TFTP server. With networking configured
+as for ext4, check all three transfers before booting.
+
+```text
+tftpboot 0x08000000 ts5410-experiment/zImage
+tftpboot 0x07000000 ts5410-experiment/alpine-ts5410dn.dtb
+tftpboot 0x10000000 ts5410-experiment/raid5-probe.uImage
+setenv initrd_high 0xffffffff
+setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=/init
+bootz 0x08000000 0x10000000 0x07000000
+```
+
+The test uses left-symmetric layout, 64 KiB chunks and no persistent
+MD metadata. It skips initial resync because the four fresh files read
+as zero everywhere. Never assume that property for existing disks.
+Rounding members down to whole chunks gives 41,999,999,827,968 bytes.
+The program seeds a 38 TiB ext4 filesystem via md0, writes patterns
+to the final four stripes outside the filesystem, then tests file writes
+and a clean read-only remount as in the standalone ext4 probe.
+
+After stopping MD, the probe reads each member file independently.
+It checks data placement and XOR parity at the three ext4 offsets and
+throughout the four final stripes, covering all parity positions. Expect
+`PASS: 4 x 14 TB RAID5, 38 TiB ext4 remount and member parity`.
+On failure save the serial log, `cat /proc/mdstat` and `dmesg | tail -80`.
+The probe attempts cleanup even on error, so mdstat may be empty.
+Use `reset-nas` to return to U-Boot.
+
+The host test runs the compiled checker on synthetic stripes, injects a
+parity error and verifies the packed filesystem with e2fsck and debugfs.
+Only a board run exercises the actual kernel MD path. This test does not
+cover degraded operation, rebuilds, persistent metadata or physical drives.

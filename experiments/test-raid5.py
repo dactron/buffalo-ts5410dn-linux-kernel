@@ -1,0 +1,70 @@
+"""Check the packed filesystem and exercise the ARM stripe checker without MD."""
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+image = root / "output/lpae16/boot-raid5/raid5-probe.uImage"
+with tempfile.TemporaryDirectory() as work:
+    src = Path(work) / "check.c"
+    exe = Path(work) / "check"
+    src.write_text("""#define main probe_main
+#include "probe-raid5.c"
+#undef main
+int main(int argc, char **argv) {
+    if (argc != 5) return 2;
+    for (int i = 0; i < 4; i++) files[i] = atoi(argv[i+1]);
+    return check_members();
+}
+""")
+    subprocess.run(["arm-linux-gnueabihf-gcc", "-static", "-O2", "-Wall", "-Werror",
+                    "-I", root / "experiments", src, "-o", exe], check=True)
+
+    members = [os.memfd_create("disk") for _ in range(4)]
+    for fd in members:
+        os.ftruncate(fd, 14 * 10**12)
+
+    def check():
+        return subprocess.run(["qemu-arm", exe, *map(str, members)],
+                              pass_fds=members, capture_output=True)
+
+    def write(stripe, offset, data):
+        order = ((0, 1, 2, 3), (3, 0, 1, 2), (2, 3, 0, 1), (1, 2, 3, 0))[stripe % 4]
+        patterns = data + [data[0] ^ data[1] ^ data[2]]
+        for disk, pattern in zip(order, patterns):
+            os.pwrite(members[disk], bytes([pattern])*4096, stripe*65536 + offset)
+
+    for i in range(3):
+        stripe, rem = divmod((i << 44) + (1 << 29), 196608)
+        values = [0, 0, 0]
+        values[rem // 65536] = 160 + i
+        write(stripe, rem % 65536, values)
+    n = 14 * 10**12 // 65536
+    for i in range(4):
+        for j in range(0, 65536, 4096):
+            write(n-4+i, j, [16*i+x for x in (2, 3, 5)])
+    check().check_returncode()
+    os.pwrite(members[3 - ((n-1) % 4)], b"\xff", n*65536-1)
+    result = check()
+    if result.returncode != 1 or b"xor[j] == 0" not in result.stderr:
+        raise RuntimeError("Injected parity error was not detected")
+    print("ARM checker accepted good stripes and rejected corrupted parity")
+
+    with image.open("rb") as ramdisk:
+        ramdisk.seek(64)
+        archive = subprocess.check_output(["gzip", "-dc"], stdin=ramdisk)
+    pack = subprocess.check_output(["cpio", "-i", "--to-stdout", "ext4.pack"], input=archive)
+    fd = os.memfd_create("fs")
+    os.ftruncate(fd, 38 << 40)
+    for pos in range(0, len(pack), 4104):
+        offset, data = struct.unpack_from("<Q4096s", pack, pos)
+        os.pwrite(fd, data, offset)
+    path = f"/proc/self/fd/{fd}"
+    subprocess.run(["e2fsck", "-fn", path], pass_fds=(fd,), check=True)
+    for i in range(3):
+        data = subprocess.check_output(["debugfs", "-R", f"cat /slot{i}", path], pass_fds=(fd,))
+        if data != bytes([48+i])*4096:
+            raise RuntimeError(f"Bad slot {i}")
+    print("38 TiB image and three seed files verified")

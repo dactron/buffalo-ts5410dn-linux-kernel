@@ -80,3 +80,16 @@ serial output.
 
 This covers selected extents on a sparse RAM-backed image and a clean
 remount. Physical disks, MD RAID and persistence across resets remain untested.
+
+## RAID5 preparation (host only)
+
+The 16 KiB RAID5 build passed the PTE test. Under qemu-arm the member
+checker accepted synthetic stripes and rejected a single corrupted parity
+byte. The reconstructed 38 TiB image passed e2fsck and all three debugfs
+seed reads. The MD array and ext4-on-RAID5 boot test await hardware results.
+
+```
+2fc8db7037fa1a243fd4aebfe65c73f52bcb20e57a8f93b2a09022dd3a6e59e2  zImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+9e5941b268330e2b52c83df75539bfda1902dfe3e435b30550310d1e52aa769e  raid5-probe.uImage
+```

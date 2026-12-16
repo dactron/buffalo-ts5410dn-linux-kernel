@@ -11,7 +11,7 @@ All tested builds reported AT_PAGESZ 16384.
 | Kernel log filters | No matching faults reported. The memory filter matched the word “default”. Some loop capacity messages interleaved with serial output. |
 | Watchdog | Operator confirmed that reset-nas restarted the board. |
 
-The loop test used volatile storage. These runs do not establish ext4,
+The loop test used volatile storage. The memory and loop tests alone do not establish ext4,
 MD, SATA, DMA, power-loss recovery or long-term reliability. No physical
 array was used.
 
@@ -40,7 +40,7 @@ ran. The probe held a writable loop descriptor while the filesystem
 requested restricted writes. CONFIG_BLK_DEV_WRITE_MOUNTED was disabled.
 
 The v2 ramdisk opens a read-only handle before closing the setup writer
-to keep the autoclearing loop attached. Hardware confirmation is pending.
+to keep the autoclearing loop attached.
 
 ```
 329b57ab877c2ac86f3c951323dec1e939a7bacc5cd608c3ae919f6b1ec21690  zImage
@@ -49,3 +49,28 @@ to keep the autoclearing loop attached. Hardware confirmation is pending.
 v2 replacement ramdisk
 ea3cdabe0d52a71a45669e173152c443a9bd22e178097d0cb2a4360353b84a30  ext4-probe.uImage
 ```
+
+## 40 TiB ext4 v2, hardware pass
+
+One boot passed with the same kernel and DTB and the 2053680-byte v2
+ramdisk. AT_PAGESZ was 16384. The memory probe passed. Linux mounted
+loop0 read-write in ordered mode with 4 KiB ext4 blocks and 64 KiB
+bigalloc clusters. The probe overwrote three files, created a fourth,
+synced each file, unmounted and flushed the block cache.
+
+| Position on the virtual device | Verified byte offset |
+| --- | ---: |
+| 512 MiB | 536870912 |
+| 16 TiB + 512 MiB | 17592722915328 |
+| 32 TiB + 512 MiB | 35184908959744 |
+
+The backing file contained the expected distinct patterns at all three
+offsets. The same filesystem (ed3f5de0-e809-447a-a300-180c24b63a7a)
+mounted read-only, all four files verified and the final unmount succeeded.
+
+```text
+PASS: 40 TiB ext4, raw offsets and read-only remount
+```
+
+This covers selected extents on a sparse RAM-backed image and a clean
+remount. Physical disks, MD RAID and persistence across resets remain untested.

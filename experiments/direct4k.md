@@ -54,3 +54,38 @@ keys. A 16 KiB folio alone still consumes four consecutive base-page
 indices. Any segmented mapping prototype must cover buffer lookup,
 writeback, invalidation, direct I/O coherence and teardown before
 allowing writable ext4. Keep individual file limits separate.
+
+## Read-only ext4 window experiment
+
+Use the full project configuration on the pinned 4 KiB tree. This
+prototype targets only the generated 38 TiB ext4 test image on md0.
+Build from a checkout with the baseline Linux cache and the same
+static BusyBox source as the stock control.
+
+```sh
+experiments/build-ro4k.sh
+sudo install -D -m644 -t /srv/tftp/ts5410-ro4k output/lpae16/boot-ro4k/*
+cat experiments/ro4k.uboot
+```
+
+Use all three new files and the supplied U-Boot arguments. Keep SATA
+disabled. The initramfs starts the test automatically. An initial
+EFBIG rejection on writable md0 is required. Then the probe stops MD
+and reassembles all four members read-only before each of two mounts.
+Look for the kernel's three-window verification and both ext4 file
+read passes. Check /proc/mdstat for cleanup.
+
+The diagnostic requires ts5410_ro4k=1, a read-only device and mount,
+noload, a matching volume label and size, 4 KiB blocks, and no pending
+journal recovery or legacy orphan chain. It checks three known blocks
+through sb_bread before accepting the fixture. The block numbers share
+the same low 32 bits. The normal mapping holds the low block. Two
+private address spaces hold the high blocks, using local page indices
+and preserving absolute 64-bit buffer block numbers. The probe then
+checks the corresponding regular files through ext4.
+
+This is a test kernel only. It adds two address spaces per block device
+and supports neither high buffered raw-device access nor high metadata
+writeback. General invalidation, writable mounts, journal replay, online
+resize and persistent arrays are outside the test. Do not boot this
+kernel against real storage. No Debian package changes are required.

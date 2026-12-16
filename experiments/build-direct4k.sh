@@ -3,7 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 build=${BASELINE_BUILD:-.build-cache/build}
-out=output/lpae16/boot-direct4k
+profile=${1:-direct4k}
+case "$profile" in
+    direct4k) fixture=raid5 ;;
+    ro4k) fixture=ro4k; build=output/lpae16/ro4k ;;
+    *) exit 2 ;;
+esac
+out=output/lpae16/boot-$profile
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 root=$tmp/root
@@ -43,10 +49,13 @@ mount -t proc proc /proc && mount -t sysfs sysfs /sys &&
 echo "Use reset-nas to restart"
 while true; do /bin/sh -i; done
 INIT
+if [[ $profile == ro4k ]]; then
+    sed -i 's/Stock 4 KiB control/4 KiB ext4 window test/;s/--direct4k/--ro4k/;s/control failed/window test failed/' "$root/init"
+fi
 chmod 755 "$root/init"
 arm-linux-gnueabihf-gcc -static -O2 -Wall -Werror experiments/probe-raid5.c -o "$root/bin/probe-raid5"
-python3 experiments/make-ext4.py "$root/ext4.pack" raid5
+python3 experiments/make-ext4.py "$root/ext4.pack" "$fixture"
 (cd "$root" && find . -print0 | cpio --null -o -H newc --owner=0:0) | gzip -9 > "$tmp/control.gz"
-mkimage -A arm -O linux -T ramdisk -C none -n "TS5410 4K direct RAID5 control" -d "$tmp/control.gz" "$out/direct4k.uImage"
+mkimage -A arm -O linux -T ramdisk -C none -n "TS5410 4K RAID5 $profile" -d "$tmp/control.gz" "$out/$profile.uImage"
 cp "$build/arch/arm/boot/zImage" "$build/arch/arm/boot/dts/amazon/alpine-ts5410dn.dtb" "$out/"
-(cd "$out" && sha256sum zImage alpine-ts5410dn.dtb direct4k.uImage)
+(cd "$out" && sha256sum zImage alpine-ts5410dn.dtb "$profile.uImage")

@@ -285,11 +285,13 @@ static int degraded(int missing)
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "--direct4k"))
-		return direct4k();
+		return direct4k(0);
+	if (argc == 2 && !strcmp(argv[1], "--ro4k"))
+		return direct4k(1);
 	if (argc == 2 && !strcmp(argv[1], "--parallel"))
 		return parallel_test();
 	if (argc > 2 || (argc == 2 && strcmp(argv[1], "--degraded"))) {
-		fprintf(stderr, "Usage: probe-raid5 [--degraded|--parallel|--direct4k]\n");
+		fprintf(stderr, "Usage: probe-raid5 [--degraded|--parallel|--direct4k|--ro4k]\n");
 		return 2;
 	}
 	puts("RAID5 probe v2: kernel-managed MD teardown");

@@ -1,0 +1,288 @@
+diff --git a/block/bdev.c b/block/bdev.c
+index c9a3d7832c42..2e0ebefb38fa 100644
+--- a/block/bdev.c
++++ b/block/bdev.c
+@@ -29,6 +29,7 @@
+ #include <linux/stat.h>
+ #include "../fs/internal.h"
+ #include "blk.h"
++#include <linux/ts5410-ro.h>
+ 
+ /* Should we allow writing to mounted block devices? */
+ static bool bdev_allow_write_mounted = IS_ENABLED(CONFIG_BLK_DEV_WRITE_MOUNTED);
+@@ -36,6 +37,9 @@ static bool bdev_allow_write_mounted = IS_ENABLED(CONFIG_BLK_DEV_WRITE_MOUNTED);
+ struct bdev_inode {
+ 	struct block_device bdev;
+ 	struct inode vfs_inode;
++	/* TS5410 experimental read-only metadata, 16-32 and 32-48 TiB. */
++	struct address_space high[2];
++	bool high_enabled;
+ };
+ 
+ static inline struct bdev_inode *BDEV_I(struct inode *inode)
+@@ -48,6 +52,31 @@ static inline struct inode *BD_INODE(struct block_device *bdev)
+ 	return &container_of(bdev, struct bdev_inode, bdev)->vfs_inode;
+ }
+ 
++/* No dirtying or writeback path for the two private caches. */
++static const struct address_space_operations high_ro_ops = {
++	.invalidate_folio = block_invalidate_folio,
++};
++
++void ts5410_enable_high(struct block_device *bdev)
++{
++	struct bdev_inode *bi = BDEV_I(BD_INODE(bdev));
++
++	WRITE_ONCE(bi->high_enabled, true);
++}
++
++struct address_space *ts5410_high_mapping(struct block_device *bdev, u64 block)
++{
++	struct bdev_inode *bi = BDEV_I(BD_INODE(bdev));
++	u64 region = block >> 32;
++
++	if (!region || region > ARRAY_SIZE(bi->high) ||
++	    !READ_ONCE(bi->high_enabled) || !bdev_read_only(bdev) ||
++	    bdev->bd_mapping->host->i_blkbits != 12 ||
++	    block >= (bdev_nr_bytes(bdev) >> 12))
++		return NULL;
++	return &bi->high[region - 1];
++}
++
+ struct block_device *I_BDEV(struct inode *inode)
+ {
+ 	return &BDEV_I(inode)->bdev;
+@@ -82,7 +111,14 @@ static void bdev_write_inode(struct block_device *bdev)
+ static void kill_bdev(struct block_device *bdev)
+ {
+ 	struct address_space *mapping = bdev->bd_mapping;
++	struct bdev_inode *bi = BDEV_I(BD_INODE(bdev));
+ 
++	if (READ_ONCE(bi->high_enabled)) {
++		WRITE_ONCE(bi->high_enabled, false);
++		invalidate_bh_lrus();
++		for (int i = 0; i < ARRAY_SIZE(bi->high); i++)
++			truncate_inode_pages(&bi->high[i], 0);
++	}
+ 	if (mapping_empty(mapping))
+ 		return;
+ 
+@@ -94,7 +130,13 @@ static void kill_bdev(struct block_device *bdev)
+ void invalidate_bdev(struct block_device *bdev)
+ {
+ 	struct address_space *mapping = bdev->bd_mapping;
++	struct bdev_inode *bi = BDEV_I(BD_INODE(bdev));
+ 
++	if (READ_ONCE(bi->high_enabled)) {
++		invalidate_bh_lrus();
++		for (int i = 0; i < ARRAY_SIZE(bi->high); i++)
++			invalidate_mapping_pages(&bi->high[i], 0, -1);
++	}
+ 	if (mapping->nrpages) {
+ 		invalidate_bh_lrus();
+ 		lru_add_drain_all();	/* make sure all lru add caches are flushed */
+@@ -424,6 +466,16 @@ static struct inode *bdev_alloc_inode(struct super_block *sb)
+ 	if (!ei)
+ 		return NULL;
+ 	memset(&ei->bdev, 0, sizeof(ei->bdev));
++	ei->high_enabled = false;
++	for (int i = 0; i < ARRAY_SIZE(ei->high); i++) {
++		struct address_space *m = &ei->high[i];
++
++		address_space_init_once(m);
++		init_rwsem(&m->invalidate_lock);
++		m->host = &ei->vfs_inode;
++		m->a_ops = &high_ro_ops;
++		mapping_set_gfp_mask(m, GFP_USER);
++	}
+ 
+ 	if (security_bdev_alloc(&ei->bdev)) {
+ 		kmem_cache_free(bdev_cachep, ei);
+diff --git a/fs/buffer.c b/fs/buffer.c
+index f951559e7d32..9e72c3c6e68e 100644
+--- a/fs/buffer.c
++++ b/fs/buffer.c
+@@ -39,6 +39,7 @@
+ #include <linux/hash.h>
+ #include <linux/suspend.h>
+ #include <linux/buffer_head.h>
++#include <linux/ts5410-ro.h>
+ #include <linux/task_io_accounting_ops.h>
+ #include <linux/bio.h>
+ #include <linux/cpu.h>
+@@ -225,7 +226,14 @@ __find_get_block_slow(struct block_device *bdev, sector_t block, bool atomic)
+ 	int all_mapped = 1;
+ 	static DEFINE_RATELIMIT_STATE(last_warned, HZ, 1);
+ 
+-	index = ((loff_t)block << blkbits) / PAGE_SIZE;
++	if (blkbits == PAGE_SHIFT && block > ULONG_MAX) {
++		bd_mapping = ts5410_high_mapping(bdev, block);
++		if (!bd_mapping)
++			return NULL;
++		index = lower_32_bits(block);
++	} else {
++		index = ((loff_t)block << blkbits) / PAGE_SIZE;
++	}
+ 	folio = __filemap_get_folio(bd_mapping, index, FGP_ACCESSED, 0);
+ 	if (IS_ERR(folio))
+ 		goto out;
+@@ -821,7 +829,7 @@ static sector_t blkdev_max_block(struct block_device *bdev, unsigned int size)
+  * Initialise the state of a blockdev folio's buffers.
+  */ 
+ static sector_t folio_init_buffers(struct folio *folio,
+-		struct block_device *bdev, unsigned size)
++		struct block_device *bdev, unsigned size, sector_t requested)
+ {
+ 	struct buffer_head *head = folio_buffers(folio);
+ 	struct buffer_head *bh = head;
+@@ -829,6 +837,10 @@ static sector_t folio_init_buffers(struct folio *folio,
+ 	sector_t block = div_u64(folio_pos(folio), size);
+ 	sector_t end_block = blkdev_max_block(bdev, size);
+ 
++	/* A private mapping uses order-zero folios and one buffer per folio. */
++	if (folio->mapping != bdev->bd_mapping)
++		block = requested;
++
+ 	do {
+ 		if (!buffer_mapped(bh)) {
+ 			bh->b_private = NULL;
+@@ -865,6 +877,11 @@ static bool grow_dev_folio(struct block_device *bdev, sector_t block,
+ 	struct buffer_head *bh;
+ 	sector_t end_block = 0;
+ 
++	if (size == PAGE_SIZE && block > ULONG_MAX) {
++		mapping = ts5410_high_mapping(bdev, block);
++		if (!mapping)
++			return false;
++	}
+ 	folio = __filemap_get_folio(mapping, index,
+ 			FGP_LOCK | FGP_ACCESSED | FGP_CREAT, gfp);
+ 	if (IS_ERR(folio))
+@@ -873,7 +890,7 @@ static bool grow_dev_folio(struct block_device *bdev, sector_t block,
+ 	bh = folio_buffers(folio);
+ 	if (bh) {
+ 		if (bh->b_size == size) {
+-			end_block = folio_init_buffers(folio, bdev, size);
++			end_block = folio_init_buffers(folio, bdev, size, block);
+ 			goto unlock;
+ 		}
+ 
+@@ -901,7 +918,7 @@ static bool grow_dev_folio(struct block_device *bdev, sector_t block,
+ 	 */
+ 	spin_lock(&mapping->i_private_lock);
+ 	link_dev_buffers(folio, bh);
+-	end_block = folio_init_buffers(folio, bdev, size);
++	end_block = folio_init_buffers(folio, bdev, size, block);
+ 	spin_unlock(&mapping->i_private_lock);
+ unlock:
+ 	folio_unlock(folio);
+@@ -919,6 +936,9 @@ static bool grow_buffers(struct block_device *bdev, sector_t block,
+ {
+ 	loff_t pos;
+ 
++	if (size == PAGE_SIZE && block > ULONG_MAX)
++		return grow_dev_folio(bdev, block, lower_32_bits(block), size, gfp);
++
+ 	/*
+ 	 * Check for a block which lies outside our maximum possible
+ 	 * pagecache index.
+diff --git a/fs/ext4/super.c b/fs/ext4/super.c
+index 880f664d6c04..b54b2163a32e 100644
+--- a/fs/ext4/super.c
++++ b/fs/ext4/super.c
+@@ -52,6 +52,7 @@
+ #include <kunit/static_stub.h>
+ 
+ #include "ext4.h"
++#include <linux/ts5410-ro.h>
+ #include "ext4_extents.h"	/* Needed for trace points definition */
+ #include "ext4_jbd2.h"
+ #include "xattr.h"
+@@ -4924,6 +4925,50 @@ static int ext4_check_feature_compatibility(struct super_block *sb,
+ 	return 0;
+ }
+ 
++static bool ts5410_ro_test __ro_after_init;
++
++static int __init ts5410_ro_setup(char *value)
++{
++	ts5410_ro_test = !strcmp(value, "1");
++	return 1;
++}
++__setup("ts5410_ro4k=", ts5410_ro_setup);
++
++/* The RAM fixture has three known 4 KiB blocks at matching low indices. */
++static int ts5410_ro_geometry(struct super_block *sb, struct ext4_super_block *es)
++{
++	struct buffer_head *heads[3] = {};
++	int err = -EIO;
++
++	if (!ts5410_ro_test || sb->s_blocksize != PAGE_SIZE || !sb_rdonly(sb) ||
++	    !test_opt(sb, NOLOAD) || !bdev_read_only(sb->s_bdev) ||
++	    sb->s_bdev->bd_dev != MKDEV(9, 0) ||
++	    ext4_blocks_count(es) != (38ULL << 28) ||
++	    sb_bdev_nr_blocks(sb) < ext4_blocks_count(es) ||
++	    memcmp(es->s_volume_name, "ts5410-ro4k", sizeof("ts5410-ro4k")) ||
++	    ext4_has_feature_journal_needs_recovery(sb) || es->s_last_orphan)
++		return -EFBIG;
++
++	ts5410_enable_high(sb->s_bdev);
++	for (int i = 0; i < ARRAY_SIZE(heads); i++) {
++		sector_t block = ((u64)i << 32) + 131072;
++
++		heads[i] = sb_bread(sb, block);
++		if (!heads[i] || heads[i]->b_blocknr != block)
++			goto out;
++	}
++	for (int i = 0; i < ARRAY_SIZE(heads); i++) {
++		if (memchr_inv(heads[i]->b_data, 0x30 + i, PAGE_SIZE))
++			goto out;
++	}
++	ext4_msg(sb, KERN_INFO, "TS5410: three independent buffer windows verified");
++	err = 0;
++out:
++	for (int i = 0; i < ARRAY_SIZE(heads); i++)
++		brelse(heads[i]);
++	return err;
++}
++
+ static int ext4_check_geometry(struct super_block *sb,
+ 			       struct ext4_super_block *es)
+ {
+@@ -4943,6 +4988,8 @@ static int ext4_check_geometry(struct super_block *sb,
+ 	 */
+ 	err = generic_check_addressable(sb->s_blocksize_bits,
+ 					ext4_blocks_count(es));
++	if (err == -EFBIG)
++		err = ts5410_ro_geometry(sb, es);
+ 	if (err) {
+ 		ext4_msg(sb, KERN_ERR, "filesystem"
+ 			 " too large to mount safely on this system");
+@@ -6718,6 +6765,11 @@ static int __ext4_remount(struct fs_context *fc, struct super_block *sb)
+ #endif
+ 
+ 
++	if (ts5410_ro_test && sb->s_blocksize == PAGE_SIZE &&
++	    ext4_blocks_count(sbi->s_es) > (1ULL << 32) &&
++	    !(fc->sb_flags & SB_RDONLY))
++		return -EROFS;
++
+ 	/* Store the original options */
+ 	old_sb_flags = sb->s_flags;
+ 	old_opts.s_mount_opt = sbi->s_mount_opt;
+diff --git a/include/linux/ts5410-ro.h b/include/linux/ts5410-ro.h
+new file mode 100644
+index 000000000000..e076aeb773c8
+--- /dev/null
++++ b/include/linux/ts5410-ro.h
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _TS5410_RO_H
++#define _TS5410_RO_H
++#include <linux/blkdev.h>
++#if BITS_PER_LONG != 32 || PAGE_SHIFT != 12
++#error "This isolated TS5410 diagnostic requires 4 KiB ARM32"
++#endif
++void ts5410_enable_high(struct block_device *bdev);
++struct address_space *ts5410_high_mapping(struct block_device *bdev, u64 block);
++#endif

@@ -441,3 +441,29 @@ ad420c14904d529b2df3aabc8bffe322703776a233e84ecd3015ed19852f3957  zImage
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 39ca3eab16859dbf5db147441f948e963190850bafd1172d51d51657df7e536a  direct4k.uImage
 ```
+
+## TS5410DN 4 KiB stock kernel control (hardware)
+
+On the board, four sparse RAM-backed 14 TB members produced a
+41,999,999,827,968-byte RAID5. Direct I/O, raw member offsets and parity
+passed across the 16 and 32 TiB boundaries after reassembly. On a
+fresh array, unpack and the three direct seed reads succeeded. The
+read-only 38 TiB ext4 mount returned EFBIG as expected, with the
+kernel reporting that the filesystem was too large to mount safely.
+MD stopped. The control confirms high direct I/O on this board with
+ordinary 4 KiB pages. It does not establish buffered I/O correctness.
+
+## 4 KiB read-only window prototype (host only)
+
+The full baseline configuration matched after olddefconfig. Verified
+the linked window helpers and the unchanged device tree. The ARM
+checker detected corruption at all six offsets. The unpacked 38 TiB
+fixture passed e2fsck -fn, and debugfs confirmed that the three seed
+files share the same low 32 bits of their physical block numbers.
+Hardware mount and cache teardown still require a board run.
+
+```
+b31431f6d7881070a5eb0905b0b35c7771016b7051c7fed1a9c6a4e0cc57081e  zImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+826ddac89cafae976d0e4702b03907e626e2cdad9ebf5e604cb924324e09270a  ro4k.uImage
+```

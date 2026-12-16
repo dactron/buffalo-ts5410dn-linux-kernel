@@ -18,7 +18,25 @@ static int direct_patterns(int fd, int write_pass)
 	return 0;
 }
 
-static int direct_array(void)
+static int read_window_files(void)
+{
+	int fd;
+
+	CHECK(mount(DEV, DIR, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC,
+		    "noload") == 0);
+	mounted = 1;
+	for (int i = 0; i < 3; i++) {
+		char path[64];
+		snprintf(path, sizeof(path), DIR "/slot%d", i);
+		fd = open(path, O_RDONLY);
+		CHECK(fd >= 0 && verify(fd, 0, 0x30+i) == 0 && close(fd) == 0);
+	}
+	CHECK(umount(DIR) == 0);
+	mounted = 0;
+	return 0;
+}
+
+static int direct_array(int windows)
 {
 	uint64_t bytes;
 	struct stat st;
@@ -48,27 +66,35 @@ static int direct_array(void)
 	for (int i = 0; i < 3; i++)
 		CHECK(verify(fd, ((off_t)i << 44) + (1LL << 29), 0x30+i) == 0);
 	CHECK(close(fd) == 0);
-	if (mount(DEV, DIR, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC,
-		  "noload") < 0) {
-		CHECK(errno == EFBIG);
-		puts("CONTROL: ext4 rejected 38 TiB with EFBIG as expected on stock ARM32");
+	/* A writable device must still fail the geometry check, even for
+	 * a read-only mount. A successful mount here is a failed guard. */
+	if (!mount(DEV, DIR, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC,
+		   "noload")) {
+		mounted = 1;
+		fprintf(stderr, "Unexpected mount on writable MD device\n");
+		return 1;
+	}
+	CHECK(errno == EFBIG);
+	puts("CONTROL: ext4 rejected 38 TiB on writable md0 with EFBIG");
+	if (!windows)
 		return 0;
+	for (int pass = 0; pass < 2; pass++) {
+		int ro = 0;
+		CHECK(stop_array() == 0);
+		CHECK(assemble_array(0, -1, READ_DEGRADED) == 0);
+		fd = open(DEV, O_RDONLY);
+		CHECK(fd >= 0 && ioctl(fd, BLKROGET, &ro) == 0 && ro);
+		CHECK(close(fd) == 0);
+		CHECK(read_window_files() == 0);
+		printf("PASS: 38 TiB read-only ext4, three seed files, pass %d\n", pass+1);
 	}
-	mounted = 1;
-	for (int i = 0; i < 3; i++) {
-		char path[64];
-		snprintf(path, sizeof(path), DIR "/slot%d", i);
-		fd = open(path, O_RDONLY);
-		CHECK(fd >= 0 && verify(fd, 0, 0x30+i) == 0 && close(fd) == 0);
-	}
-	puts("PASS: 38 TiB ext4 read-only mount and three seed files");
 	return 0;
 }
 
-static int direct4k(void)
+static int direct4k(int windows)
 {
 	CHECK(getauxval(AT_PAGESZ) == 4096);
-	int failed = setup(0, 4096) || assemble(-1) || direct_array();
+	int failed = setup(0, 4096) || assemble(-1) || direct_array(windows);
 	CHECK(stop_array() == 0);
 	return failed;
 }

@@ -3,9 +3,11 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 
 root = Path(__file__).resolve().parents[1]
-image = root / "output/lpae16/boot-direct4k/direct4k.uImage"
+profile = "ro4k" if sys.argv[1:] == ["ro4k"] else "direct4k"
+image = root / f"output/lpae16/boot-{profile}/{profile}.uImage"
 with tempfile.TemporaryDirectory() as work:
     src = Path(work) / "check.c"
     exe = Path(work) / "check"
@@ -54,5 +56,12 @@ int main(int argc, char **argv) {
     os.ftruncate(fd, 0)
     os.ftruncate(fd, 38 << 40)
     run("u").check_returncode()
+    if profile == "ro4k":
+        assert os.pread(fd, 16, 1024+120).rstrip(b"\0") == b"ts5410-ro4k"
+        assert "--ro4k" in (Path(work) / "init").read_text()
+        for i in range(3):
+            block = subprocess.check_output(["debugfs", "-R", f"blocks /slot{i}",
+                                             f"/proc/self/fd/{fd}"], pass_fds=(fd,))
+            assert int(block) == (i << 32) + 131072
     subprocess.run(["e2fsck", "-fn", f"/proc/self/fd/{fd}"], pass_fds=(fd,), check=True)
     print("ARM unpack and three seed reads passed on the 38 TiB fixture")

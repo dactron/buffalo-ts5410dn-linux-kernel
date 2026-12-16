@@ -6,7 +6,8 @@ import subprocess
 import sys
 import tempfile
 
-SIZE = (38 if sys.argv[2:] == ["raid5"] else 40) << 40
+windows = sys.argv[2:] == ["ro4k"]
+SIZE = (38 if windows or sys.argv[2:] == ["raid5"] else 40) << 40
 BLOCK = 4096
 fd = os.memfd_create("ext4-probe")
 os.ftruncate(fd, SIZE)
@@ -21,6 +22,7 @@ def run(*args, commands=None, allowed=(0,)):
 
 
 run("mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-C", "65536",
+    *(["-L", "ts5410-ro4k"] if windows else []),
     "-J", "size=32", "-N", "65536", "-O", "bigalloc,64bit,^resize_inode,sparse_super2",
     "-E", "lazy_journal_init=1,lazy_itable_init=1,nodiscard")
 # Use the same low address bits to expose wraparound in either high bit.

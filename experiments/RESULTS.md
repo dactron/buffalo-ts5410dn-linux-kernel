@@ -541,3 +541,9 @@ The dir4k fixture passed e2fsck. Host QEMU ARM checks covered saved links, missi
 ### TS5410DN dir4k boot run
 
 The first hardware run passed on a 38 TiB ext4 fixture over sparse tmpfs RAID5 with 4 KiB pages. The default writable-device mount check returned EFBIG as expected. With the directory experiment enabled, all three raw directories, file overwrites and RAID5 parity verified after clean unmount and MD stop. Both fresh read-only assemblies verified saved links and file contents, and md0 stopped after pass two. The read-only assemblies logged md_update_sb warnings. This covers clean checkpoints at the selected offsets. Crash replay, general allocation and physical persistence remain untested.
+
+### TS5410DN dir4k repeat run
+
+The stop-on-failure loop completed iteration 10. The EFBIG control, direct I/O, raw directory and file parity checks and both fresh assemblies passed. Afterward /proc/mdstat listed no arrays or unused members. free -m reported 22 MiB used, 3778 MiB available and zero swap. The supplied kernel error filter returned no matches.
+
+The fixture prepositions directory blocks and links existing group-zero files. The next allocation test needs independent evidence of new inode and extent placement. Check inode table and bitmap locations separately from data extents, verify allocation bits after clean shutdown, and compare the reassembled file contents and member parity. Keep this on sparse RAM members.

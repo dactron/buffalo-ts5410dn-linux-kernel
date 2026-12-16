@@ -417,3 +417,12 @@ on the physical array. MemAvailable was 3.6 GiB with no swap.
 Only networking.service was failed. The ARM loader dependency list for
 /usr/sbin/ip includes both libelf.so.1 and libmnl.so.0. Both fail the
 16 KiB ELF layout check. The journal reported libelf first.
+
+### Physical RAID10 direct reads
+
+blkid identified ext4 (raid10-test, 4096-byte blocks). Two O_DIRECT
+reads from md0 each returned all 4194304 requested bytes. The first
+started 1 MiB below 16 TiB and crossed the boundary. The second began
+at 24 TiB. Both discarded output, so data identity and ext4 access at
+those offsets remain unverified. SSH login worked despite the ip
+loader failure.

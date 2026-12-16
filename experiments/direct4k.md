@@ -112,3 +112,14 @@ before packing the image.
 High metadata windows remain disabled for the writable mount. This is
 limited to the generated layout with low journal and inode blocks.
 Do not use it for general writes, real disks, allocation, or recovery.
+
+### Journaled directory changes on sparse RAM members
+
+Run `experiments/build-ro4k.sh dir4k` from the repository root, then install the bundle and print the U-Boot commands.
+
+```sh
+sudo install -D -m644 -t /srv/tftp/ts5410-dir4k output/lpae16/boot-dir4k/*
+cat experiments/dir4k.uboot
+```
+
+Keep the AHCI blacklist and ts5410_dir4k=1 together. The test uses an internal journal below 16 TiB. The three preallocated directory blocks start at 768 MiB plus 0, 16 and 32 TiB. The experimental writable high mappings are limited to the two upper directory locations. The probe links existing files, renames the links, removes temporary entries and syncs each directory. It checks raw directory records and parity after MD stops, then checks the saved links and contents on two fresh read-only assemblies. Repeat with /bin/probe-raid5 --dir4k in this image only. General allocation, crash replay and physical disks remain outside this test.

@@ -525,3 +525,15 @@ file comparisons. MD logged its read-only superblock update message on each
 assembly and stopped after both passes. The journal and inode blocks stayed
 below 16 TiB. New allocations, high metadata writeback, crash recovery and
 physical persistence remain untested by this probe.
+
+### TS5410DN write4k repeats and dir4k preparation
+
+The stop-on-failure loop reached and passed write test 10. The writable-device EFBIG control, direct I/O across 16 and 32 TiB, overwrite and raw member parity checks and both read-only remounts passed. No active MD arrays remained. Memory showed 32 MiB used, 3768 MiB available and no swap. The supplied kernel error filter returned no matches.
+
+The dir4k fixture passed e2fsck. Host QEMU ARM checks covered saved links, missing links, simulated directory placement, bad parity and a wrong name with matching parity. Hardware validation of journaled directory changes is pending.
+
+```
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+8266786903a5f8a34e7ee70d3561212dba6e0aff62081eabcda3cff3b3945c4d  dir4k.uImage
+641685c186dad18cace096bbe4e19ee47a9ed6a3a3e456790104545189233d79  zImage
+```

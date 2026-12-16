@@ -1,0 +1,113 @@
+--- a/block/bdev.c
++++ b/block/bdev.c
+@@ -40,6 +40,7 @@
+ 	/* TS5410 experimental read-only metadata, 16-32 and 32-48 TiB. */
+ 	struct address_space high[2];
+ 	bool high_enabled;
++	bool dir_test;
+ };
+ 
+ static inline struct bdev_inode *BDEV_I(struct inode *inode)
+@@ -52,8 +53,9 @@
+ 	return &container_of(bdev, struct bdev_inode, bdev)->vfs_inode;
+ }
+ 
+-/* No dirtying or writeback path for the two private caches. */
++/* Only JBD2 checkpoints may write the two test directory buffers. */
+ static const struct address_space_operations high_ro_ops = {
++	.dirty_folio = block_dirty_folio,
+ 	.invalidate_folio = block_invalidate_folio,
+ };
+ 
+@@ -64,13 +66,23 @@
+ 	WRITE_ONCE(bi->high_enabled, true);
+ }
+ 
++void ts5410_enable_dirs(struct block_device *bdev)
++{
++	struct bdev_inode *bi = BDEV_I(BD_INODE(bdev));
++
++	WRITE_ONCE(bi->dir_test, true);
++	ts5410_enable_high(bdev);
++}
++
+ struct address_space *ts5410_high_mapping(struct block_device *bdev, u64 block)
+ {
+ 	struct bdev_inode *bi = BDEV_I(BD_INODE(bdev));
+ 	u64 region = block >> 32;
+ 
+ 	if (!region || region > ARRAY_SIZE(bi->high) ||
+-	    !READ_ONCE(bi->high_enabled) || !bdev_read_only(bdev) ||
++	    !READ_ONCE(bi->high_enabled) ||
++	    (!bdev_read_only(bdev) &&
++	     (!READ_ONCE(bi->dir_test) || lower_32_bits(block) != 196608)) ||
+ 	    bdev->bd_mapping->host->i_blkbits != 12 ||
+ 	    block >= (bdev_nr_bytes(bdev) >> 12))
+ 		return NULL;
+@@ -115,6 +127,7 @@
+ 
+ 	if (READ_ONCE(bi->high_enabled)) {
+ 		WRITE_ONCE(bi->high_enabled, false);
++		WRITE_ONCE(bi->dir_test, false);
+ 		invalidate_bh_lrus();
+ 		for (int i = 0; i < ARRAY_SIZE(bi->high); i++)
+ 			truncate_inode_pages(&bi->high[i], 0);
+@@ -467,6 +480,7 @@
+ 		return NULL;
+ 	memset(&ei->bdev, 0, sizeof(ei->bdev));
+ 	ei->high_enabled = false;
++	ei->dir_test = false;
+ 	for (int i = 0; i < ARRAY_SIZE(ei->high); i++) {
+ 		struct address_space *m = &ei->high[i];
+ 
+--- a/fs/ext4/super.c
++++ b/fs/ext4/super.c
+@@ -4941,7 +4941,7 @@
+ 	ts5410_write_test = !strcmp(value, "1");
+ 	return 1;
+ }
+-__setup("ts5410_write4k=", ts5410_write_setup);
++__setup("ts5410_dir4k=", ts5410_write_setup);
+ 
+ /* The RAM fixture has three known 4 KiB blocks at matching low indices. */
+ static int ts5410_ro_geometry(struct super_block *sb, struct ext4_super_block *es)
+@@ -4950,7 +4950,7 @@
+ 	int err = -EIO;
+ 
+ 	bool write_fixture = ts5410_write_test &&
+-		!memcmp(es->s_volume_name, "ts5410-write4k", sizeof("ts5410-write4k"));
++		!memcmp(es->s_volume_name, "ts5410-dir4k", sizeof("ts5410-dir4k"));
+ 
+ 	if (sb->s_blocksize != PAGE_SIZE || sb->s_bdev->bd_dev != MKDEV(9, 0) ||
+ 	    ext4_blocks_count(es) != (38ULL << 28) ||
+@@ -4963,17 +4963,15 @@
+ 		return -EFBIG;
+ 
+ 	if (!sb_rdonly(sb)) {
+-		/* Only the generated fixture, with existing initialized extents
+-		 * and the journal and inode table in the low window. Leave
+-		 * high buffer mappings disabled throughout the writable mount.
+-		 */
++		/* Only allow the two pre-positioned high directory blocks. */
+ 		if (!write_fixture || bdev_read_only(sb->s_bdev) ||
+ 		    test_opt(sb, NOLOAD) ||
+ 		    !ext4_has_feature_journal(sb) || es->s_journal_dev ||
+ 		    le32_to_cpu(es->s_journal_inum) != EXT4_JOURNAL_INO ||
+ 		    le16_to_cpu(es->s_state) != EXT4_VALID_FS)
+ 			return -EFBIG;
+-		ext4_msg(sb, KERN_INFO, "TS5410: RAM overwrite test, low metadata only");
++		ts5410_enable_dirs(sb->s_bdev);
++		ext4_msg(sb, KERN_INFO, "TS5410: RAM directory checkpoint test");
+ 		return 0;
+ 	}
+ 	if (!test_opt(sb, NOLOAD) || !bdev_read_only(sb->s_bdev))
+--- a/include/linux/ts5410-ro.h
++++ b/include/linux/ts5410-ro.h
+@@ -5,6 +5,7 @@
+ #if BITS_PER_LONG != 32 || PAGE_SHIFT != 12
+ #error "This isolated TS5410 diagnostic requires 4 KiB ARM32"
+ #endif
++void ts5410_enable_dirs(struct block_device *bdev);
+ void ts5410_enable_high(struct block_device *bdev);
+ struct address_space *ts5410_high_mapping(struct block_device *bdev, u64 block);
+ #endif

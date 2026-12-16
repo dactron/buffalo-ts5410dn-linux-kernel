@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=${1:-ro4k}
-[[ $profile == ro4k || $profile == write4k ]]
+[[ $profile == ro4k || $profile == write4k || $profile == dir4k ]]
 work=$PWD/output/lpae16
 src=$work/linux4k
 obj=$work/ro4k
@@ -19,10 +19,15 @@ if [[ ! -e $src ]]; then
 fi
 [[ $(git -C "$src" rev-parse HEAD) == "$base" ]]
 git -C "$src" apply --reverse --check "$patch"
-if [[ $profile == write4k ]]; then
+if [[ $profile != ro4k ]]; then
     extra=$PWD/experiments/arm4k-write.patch
     git -C "$src" apply "$extra"
     trap 'git -C "$src" apply -R "$extra"' EXIT
+    if [[ $profile == dir4k ]]; then
+        dirs=$PWD/experiments/arm4k-dir.patch
+        git -C "$src" apply "$dirs"
+        trap 'git -C "$src" apply -R "$dirs"; git -C "$src" apply -R "$extra"' EXIT
+    fi
 fi
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 cp kernel/alpine-mainline.config "$obj/.config"
@@ -35,7 +40,7 @@ fi
 make -C "$src" O="$obj" -j"$(nproc)" zImage amazon/alpine-ts5410dn.dtb
 grep -q ' T ts5410_high_mapping$' "$obj/System.map"
 grep -aFq 'three independent buffer windows verified' "$obj/vmlinux"
-if [[ $profile == write4k ]]; then
+if [[ $profile != ro4k ]]; then
     grep -q ' t ts5410_write_setup$' "$obj/System.map"
 fi
 experiments/build-direct4k.sh "$profile"

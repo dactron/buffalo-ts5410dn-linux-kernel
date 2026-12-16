@@ -32,22 +32,31 @@ static int overwrite_files(const char *dir)
 	return 0;
 }
 
-static int overwrite_array(void)
+#include "raid5-dir4k.h"
+
+static int overwrite_array(int dirs)
 {
 	CHECK(mount(DEV, DIR, "ext4", MS_NODEV | MS_NOSUID | MS_NOEXEC,
 		    "noinit_itable,data=ordered") == 0);
 	mounted = 1;
 	CHECK(overwrite_files(DIR) == 0);
+	if (dirs)
+		CHECK(directory_links(DIR, 1) == 0);
 	CHECK(umount(DIR) == 0);
 	mounted = 0;
 	CHECK(stop_array() == 0);
 	for (int i = 0; i < 3; i++)
 		CHECK(check_stripe(((off_t)i << 44) + (1LL << 29), 0xa0+i) == 0);
+	if (dirs) {
+		for (int i = 0; i < 3; i++)
+			CHECK(check_directory_stripe(i) == 0);
+		puts("PASS: three raw directories and RAID5 parity after MD stop");
+	}
 	puts("PASS: ext4 overwrites, raw member data and parity after MD stop");
 	return 0;
 }
 
-static int read_window_files(int overwrite)
+static int read_window_files(int windows)
 {
 	int fd;
 
@@ -58,7 +67,11 @@ static int read_window_files(int overwrite)
 		char path[64];
 		snprintf(path, sizeof(path), DIR "/slot%d", i);
 		fd = open(path, O_RDONLY);
-		CHECK(fd >= 0 && verify(fd, 0, (overwrite ? 0xa0 : 0x30)+i) == 0 && close(fd) == 0);
+		CHECK(fd >= 0 && verify(fd, 0, (windows >= 2 ? 0xa0 : 0x30)+i) == 0 && close(fd) == 0);
+	}
+	if (windows == 3) {
+		CHECK(directory_links(DIR, 0) == 0);
+		puts("PASS: saved links and file contents after reassembly");
 	}
 	CHECK(umount(DIR) == 0);
 	mounted = 0;
@@ -107,8 +120,8 @@ static int direct_array(int windows)
 	puts("CONTROL: ext4 rejected 38 TiB on writable md0 with EFBIG");
 	if (!windows)
 		return 0;
-	if (windows == 2)
-		CHECK(overwrite_array() == 0);
+	if (windows >= 2)
+		CHECK(overwrite_array(windows == 3) == 0);
 	for (int pass = 0; pass < 2; pass++) {
 		int ro = 0;
 		CHECK(stop_array() == 0);
@@ -116,7 +129,7 @@ static int direct_array(int windows)
 		fd = open(DEV, O_RDONLY);
 		CHECK(fd >= 0 && ioctl(fd, BLKROGET, &ro) == 0 && ro);
 		CHECK(close(fd) == 0);
-		CHECK(read_window_files(windows == 2) == 0);
+		CHECK(read_window_files(windows) == 0);
 		printf("PASS: 38 TiB read-only ext4, three seed files, pass %d\n", pass+1);
 	}
 	return 0;

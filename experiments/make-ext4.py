@@ -6,7 +6,8 @@ import subprocess
 import sys
 import tempfile
 
-overwrite = sys.argv[2:] == ["write4k"]
+directories = sys.argv[2:] == ["dir4k"]
+overwrite = directories or sys.argv[2:] == ["write4k"]
 windows = overwrite or sys.argv[2:] == ["ro4k"]
 SIZE = (38 if windows or sys.argv[2:] == ["raid5"] else 40) << 40
 BLOCK = 4096
@@ -38,9 +39,26 @@ with tempfile.TemporaryDirectory() as work:
                      f"set_bmap 0 {block}\nec\n")
     run("debugfs", "-w", "-f", "-", commands=commands)
 
+# Move existing single-block directories, preserving the inode-based
+# checksums. Each directory has the same local index in its own window.
+dirblocks = [(i << 32) + 196608 for i in range(3)]
+if directories:
+    for i, block in enumerate(dirblocks):
+        name = f"/win{i}"
+        run("debugfs", "-w", "-R", f"mkdir {name}")
+        old = int(run("debugfs", "-R", f"blocks {name}"))
+        data = os.pread(fd, BLOCK, old * BLOCK)
+        run("debugfs", "-w", "-f", "-",
+            commands=f"eo {name}\nset_bmap 0 {block}\nec\n")
+        os.pwrite(fd, data, block * BLOCK)
+
 # set_bmap edits extents only. Reconcile allocation maps, then require a clean check.
 run("e2fsck", "-fy", allowed=(0, 1))
 run("e2fsck", "-fn")
+if directories:
+    for i, block in enumerate(dirblocks):
+        assert int(run("debugfs", "-R", f"blocks /win{i}")) == block
+        print(f"Directory /win{i} at block {block}")
 if overwrite:
     journal = list(map(int, run("debugfs", "-R", "blocks <8>").split()))
     if len(journal) < 8192 or max(journal) >= 1 << 32:

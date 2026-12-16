@@ -434,9 +434,26 @@ tftpboot 0x08000000 ts5410-nfs16/zImage
 tftpboot 0x07000000 ts5410-nfs16/alpine-ts5410dn.dtb
 tftpboot 0x10000000 ts5410-nfs16/initramfs-trixie-nfs.uImage
 setenv initrd_high 0xffffffff
-setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=/init
+setenv bootargs console=ttyS0,115200 earlyprintk ignore_loglevel initcall_debug rdinit=/init
 bootz 0x08000000 0x10000000 0x07000000
 ```
+
+The debug kernel writes directly to Alpine UART0 at 0xfd883000 before
+the normal console is available. The decompressor prints
+`Uncompressing Linux...` and `done, booting the kernel.` The trace patch
+temporarily instruments the kernel source during this build. Build this
+profile separately from other profiles that share the same source tree.
+
+| Marker | Stage reached |
+| --- | --- |
+| K | ARM kernel entry, before CPU lookup and MMU setup |
+| M | Virtual execution in __mmap_switched |
+| C | BSS cleared, about to enter start_kernel |
+| TS5410 setup messages | ARM setup_arch, machine description and early option parsing |
+
+Capture the last character even if it is on a line by itself.
+The setup messages may repeat when printk replays its buffer.
+The direct UART trace is specific to this NAS.
 
 The initramfs retains PID 1 and a serial recovery shell. It checks memory,
 sets sda through sdd read-only and verifies partition 3 inherits that state.

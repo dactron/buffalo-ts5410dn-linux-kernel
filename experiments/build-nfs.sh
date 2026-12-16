@@ -16,6 +16,9 @@ while read -r setting; do
     grep -Fxq "$setting" "$obj/.config" || { echo "Missing $setting"; exit 1; }
 done < "$work/nfs.config"
 ! grep -E '^CONFIG_(KUSER_HELPERS|VDSO|MD_AUTODETECT)=y' "$obj/.config" || exit 1
+trace=$PWD/experiments/nfs-boot-trace.patch
+git -C "$src" apply "$trace"
+trap 'git -C "$src" apply --reverse "$trace"' EXIT
 build zImage amazon/alpine-ts5410dn.dtb modules_prepare
 ./experiments/test-pte.sh "$obj"
 mkdir -p "$work/nfs-driver"

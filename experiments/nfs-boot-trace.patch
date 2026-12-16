@@ -1,0 +1,52 @@
+--- a/arch/arm/kernel/head.S
++++ b/arch/arm/kernel/head.S
+@@ -104,4 +104,12 @@
+ 	@ ensure svc mode and all interrupts masked
+ 	safe_svcmode_maskall r9
++#ifdef CONFIG_DEBUG_ALPINE_UART0
++	mov	r7, r1
++	mov	r8, r2
++	mov	r0, #'K'		@ Kernel entry before MMU setup
++	bl	printch
++	mov	r1, r7
++	mov	r2, r8
++#endif
+
+ 	mrc	p15, 0, r9, c0, c0		@ get processor id
+--- a/arch/arm/kernel/head-common.S
++++ b/arch/arm/kernel/head-common.S
+@@ -81,4 +81,8 @@
+ 	mov	r10, r0
+
++#ifdef CONFIG_DEBUG_ALPINE_UART0
++	mov	r0, #'M'		@ Executing with the MMU enabled
++	bl	printch
++#endif
+ 	adr	r4, __mmap_switched_data
+ 	mov	fp, #0
+@@ -117,4 +121,8 @@
+ #ifdef CONFIG_KASAN
+ 	bl	kasan_early_init
++#endif
++#ifdef CONFIG_DEBUG_ALPINE_UART0
++	mov	r0, #'C'		@ BSS cleared, entering start_kernel
++	bl	printch
+ #endif
+ 	mov	lr, #0
+--- a/arch/arm/kernel/setup.c
++++ b/arch/arm/kernel/setup.c
+@@ -1102,4 +1102,5 @@
+ 		atags_vaddr = FDT_VIRT_BASE(__atags_pointer);
+
++	early_print("\nTS5410: setup_arch\n");
+ 	setup_processor();
+ 	if (atags_vaddr) {
+@@ -1133,6 +1134,8 @@
+ 	*cmdline_p = cmd_line;
+
++	early_print("TS5410: DT parsed, setting up fixmap\n");
+ 	early_fixmap_init();
+ 	early_ioremap_init();
+
++	early_print("TS5410: parsing early options\n");
+ 	parse_early_param();

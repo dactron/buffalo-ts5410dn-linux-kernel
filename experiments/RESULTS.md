@@ -343,3 +343,23 @@ b47842f0cf74b7b0d6de3d5a1ab8a3369ad806b93a5069fcaf416c03cae174a2  zImage
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 e9f5720b96c5746b63d24eb9291448fe351cb243dfcd7676ec578b2022c10d77  initramfs-trixie-nfs.uImage
 ```
+
+## First NFS boot and UART trace build
+
+U-Boot verified the initial ramdisk and printed `Starting kernel ...`
+without any subsequent serial output. The three staged TFTP files matched
+the original build hashes. The trace does not establish whether the CPU
+stalled or the console was silent. There is no evidence of NFS or MD
+activity on this boot.
+
+Enabled Alpine UART0 decompressor output, earlyprintk and temporary K/M/C
+markers. Verified the three printch calls in the linked ARM kernel and
+the setup strings and decompressor banner. All 128 PTE slots passed six
+transitions each. The two static ARM binaries passed the ELF layout
+check. A new board log is needed to locate the failure.
+
+```
+7118f7e79e5498bc393abb2a1d22547d2765e3b3a3e85d4763f660e6fb1807f4  zImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+1b2922f6712a208c3ea0e3413948fc8f6ea9a640a12dd42beb6604b4da73b9e8  initramfs-trixie-nfs.uImage
+```

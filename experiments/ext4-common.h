@@ -19,11 +19,11 @@
 	return 1; } } while (0)
 
 #define DIR "/mnt"
-static unsigned char buf[4096];
+_Alignas(4096) static unsigned char buf[4096];
 
-static int unpack(int fd, uint64_t size)
+static int unpack_from(int fd, uint64_t size, const char *path)
 {
-	FILE *pack = fopen("/ext4.pack", "rb");
+	FILE *pack = fopen(path, "rb");
 	CHECK(pack);
 	/* Little-endian ARM, records are byte offset followed by one block. */
 	uint64_t offset, next = 0;
@@ -38,6 +38,11 @@ static int unpack(int fd, uint64_t size)
 	CHECK(!n && feof(pack) && !ferror(pack) && next);
 	CHECK(fclose(pack) == 0);
 	return 0;
+}
+
+static int unpack(int fd, uint64_t size)
+{
+	return unpack_from(fd, size, "/ext4.pack");
 }
 
 static int verify(int fd, off_t offset, unsigned char pattern)

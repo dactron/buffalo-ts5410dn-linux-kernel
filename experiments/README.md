@@ -1,4 +1,5 @@
 # ARM32 storage beyond 16 TiB
+See the [4 KiB kernel-only storage control](direct4k.md) for the stock Debian ABI experiment.
 
 ## Debian NFS from the working RAID10 boot image
 

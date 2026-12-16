@@ -1,0 +1,58 @@
+"""Exercise the ARM control's address checks using disposable sparse files."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+image = root / "output/lpae16/boot-direct4k/direct4k.uImage"
+with tempfile.TemporaryDirectory() as work:
+    src = Path(work) / "check.c"
+    exe = Path(work) / "check"
+    src.write_text("""#define main probe_main
+#include "probe-raid5.c"
+#undef main
+int main(int argc, char **argv) {
+    CHECK(argc == 3);
+    int fd = atoi(argv[1]);
+    if (*argv[2] == 'w') return direct_patterns(fd, 1);
+    if (*argv[2] == 'r') return direct_patterns(fd, 0);
+    CHECK(unpack_from(fd, IMAGE, "ext4.pack") == 0);
+    for (int i = 0; i < 3; i++)
+        CHECK(verify(fd, ((off_t)i << 44) + (1LL << 29), 0x30+i) == 0);
+    return 0;
+}
+""")
+    subprocess.run(["arm-linux-gnueabihf-gcc", "-static", "-O2", "-Wall", "-Werror",
+                    "-I", root / "experiments", src, "-o", exe], check=True)
+    fd = os.memfd_create("control")
+    capacity = (14 * 10**12 // 65536) * 65536 * 3
+    os.ftruncate(fd, capacity)
+
+    def run(action):
+        return subprocess.run(["qemu-arm", exe, str(fd), action], pass_fds=(fd,),
+                              capture_output=True, cwd=work)
+
+    run("w").check_returncode()
+    run("r").check_returncode()
+    for i, pos in enumerate([0, (16 << 40)-4096, 16 << 40, (32 << 40)-4096,
+                             32 << 40, capacity-4096]):
+        block = os.pread(fd, 4096, pos)
+        assert block == bytes([0x70+i])*4096
+        os.pwrite(fd, b"X", pos)
+        bad = run("r")
+        assert bad.returncode == 1 and b"buf[j] == pattern" in bad.stderr
+        os.pwrite(fd, block, pos)
+    print("All six offsets verified independently and each corruption detected")
+    with image.open("rb") as ramdisk:
+        ramdisk.seek(64)
+        archive = subprocess.check_output(["gzip", "-dc"], stdin=ramdisk)
+    subprocess.run(["cpio", "-id", "ext4.pack", "init", "bin/busybox"], input=archive,
+                   cwd=work, check=True)
+    subprocess.run(["sh", "-n", "init"], cwd=work, check=True)
+    subprocess.run(["qemu-arm", "bin/busybox", "true"], cwd=work, check=True)
+    os.ftruncate(fd, 0)
+    os.ftruncate(fd, 38 << 40)
+    run("u").check_returncode()
+    subprocess.run(["e2fsck", "-fn", f"/proc/self/fd/{fd}"], pass_fds=(fd,), check=True)
+    print("ARM unpack and three seed reads passed on the 38 TiB fixture")

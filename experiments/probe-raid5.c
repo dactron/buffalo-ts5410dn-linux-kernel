@@ -28,12 +28,12 @@ static int put(const char *path, const char *value)
 	return close(fd);
 }
 
-static int setup(int parallel)
+static int setup(int parallel, unsigned pagesize)
 {
 	struct statfs fs;
 	char path[128];
 	uint64_t bytes;
-	CHECK(getauxval(AT_PAGESZ) == 16384);
+	CHECK(getauxval(AT_PAGESZ) == pagesize);
 	CHECK(statfs("/tmp", &fs) == 0 && fs.f_type == TMPFS_MAGIC);
 	CHECK(statfs("/sys", &fs) == 0 && fs.f_type == SYSFS_MAGIC);
 	CHECK(statfs(DIR, &fs) == 0 && fs.f_type != EXT4_SUPER_MAGIC);
@@ -280,17 +280,20 @@ static int degraded(int missing)
 }
 
 #include "raid5-parallel.h"
+#include "raid5-direct4k.h"
 
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "--direct4k"))
+		return direct4k();
 	if (argc == 2 && !strcmp(argv[1], "--parallel"))
 		return parallel_test();
 	if (argc > 2 || (argc == 2 && strcmp(argv[1], "--degraded"))) {
-		fprintf(stderr, "Usage: probe-raid5 [--degraded|--parallel]\n");
+		fprintf(stderr, "Usage: probe-raid5 [--degraded|--parallel|--direct4k]\n");
 		return 2;
 	}
 	puts("RAID5 probe v2: kernel-managed MD teardown");
-	int failed = setup(0) || assemble(-1) || seed_array() || exercise_files();
+	int failed = setup(0, 16384) || assemble(-1) || seed_array() || exercise_files();
 	CHECK(stop_array() == 0);
 	CHECK(!failed);
 	CHECK(check_members() == 0);

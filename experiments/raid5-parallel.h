@@ -152,7 +152,7 @@ static int verify_survivors(void)
 static int parallel_test(void)
 {
 	puts("Parallel RAID5: degraded md0 writes and md1 replacement recovery");
-	int failed = setup(1) || assemble_array(0, 0, WRITE_DEGRADED) ||
+	int failed = setup(1, 16384) || assemble_array(0, 0, WRITE_DEGRADED) ||
 		     expect_attr(MD "degraded", "1") || seed_array() || seed_small(0) ||
 		     assemble_array(1, -1, REBUILD);
 	if (failed) {

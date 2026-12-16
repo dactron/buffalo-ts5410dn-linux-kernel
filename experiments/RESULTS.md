@@ -426,3 +426,18 @@ started 1 MiB below 16 TiB and crossed the boundary. The second began
 at 24 TiB. Both discarded output, so data identity and ext4 access at
 those offsets remain unverified. SSH login worked despite the ip
 loader failure.
+
+## 4 KiB stock kernel control (host only)
+
+The ARM checker under qemu-arm validated six offsets in a sparse file
+and rejected a corrupted byte at each. The ARM image unpacker read back
+the three ext4 seeds and the reconstructed 38 TiB image passed e2fsck -fn.
+The original RAID5 synthetic parity, degraded and rebuild tests passed.
+Host tests did not exercise MD, kernel direct I/O or ARM ext4 mounting.
+Hardware results pending.
+
+```
+ad420c14904d529b2df3aabc8bffe322703776a233e84ecd3015ed19852f3957  zImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+39ca3eab16859dbf5db147441f948e963190850bafd1172d51d51657df7e536a  direct4k.uImage
+```

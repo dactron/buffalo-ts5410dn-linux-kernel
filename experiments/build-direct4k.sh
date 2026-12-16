@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Package the existing full baseline. No kernel compilation or NFS boot.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+build=${BASELINE_BUILD:-.build-cache/build}
+out=output/lpae16/boot-direct4k
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+root=$tmp/root
+mkdir -p "$root"/{bin,dev,sys,proc,tmp,mnt} "$out"
+for flag in PAGE_SHIFT=12 BLK_DEV_LOOP=y MD_RAID456=y EXT4_FS=y TMPFS=y; do
+    grep -qx "CONFIG_$flag" "$build/.config"
+done
+grep -qx '# CONFIG_MD_AUTODETECT is not set' "$build/.config"
+grep -qx CONFIG_KALLSYMS=y "$build/.config"
+grep -q " t ahci_pci_driver_init$" "$build/System.map"
+bb=${BUSYBOX_ARMHF:-/srv/tftp/ts5410-raid10/initramfs-trixie-nfs.uImage}
+if [[ $bb == *.uImage ]]; then
+    tail -c +65 "$bb" | gzip -dc | cpio -i --to-stdout bin/busybox > "$root/bin/busybox"
+else
+    cp "$bb" "$root/bin/busybox"
+fi
+chmod 755 "$root/bin/busybox"
+readelf -h "$root/bin/busybox" | grep 'Machine:.*ARM'
+if readelf -lW "$root/bin/busybox" | grep -w INTERP; then exit 1; fi
+ln -s busybox "$root/bin/sh"
+install -m755 experiments/reset-nas "$root/bin/"
+cat > "$root/init" <<'INIT'
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+sleep 3
+echo "Stock 4 KiB control, sparse tmpfs RAID5 only"
+mount -t proc proc /proc && mount -t sysfs sysfs /sys &&
+    mount -t tmpfs -o size=512m tmpfs /tmp &&
+    { if [ -e /sys/block/sda ] || [ -e /sys/block/md0 ]; then
+        echo "Unexpected disk or active md0, skipping test"
+    else
+        /bin/probe-raid5 --direct4k
+    fi; } || echo "4 KiB control failed"
+echo "Use reset-nas to restart"
+while true; do /bin/sh -i; done
+INIT
+chmod 755 "$root/init"
+arm-linux-gnueabihf-gcc -static -O2 -Wall -Werror experiments/probe-raid5.c -o "$root/bin/probe-raid5"
+python3 experiments/make-ext4.py "$root/ext4.pack" raid5
+(cd "$root" && find . -print0 | cpio --null -o -H newc --owner=0:0) | gzip -9 > "$tmp/control.gz"
+mkimage -A arm -O linux -T ramdisk -C none -n "TS5410 4K direct RAID5 control" -d "$tmp/control.gz" "$out/direct4k.uImage"
+cp "$build/arch/arm/boot/zImage" "$build/arch/arm/boot/dts/amazon/alpine-ts5410dn.dtb" "$out/"
+(cd "$out" && sha256sum zImage alpine-ts5410dn.dtb direct4k.uImage)

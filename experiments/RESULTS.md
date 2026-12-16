@@ -72,5 +72,11 @@ mounted read-only, all four files verified and the final unmount succeeded.
 PASS: 40 TiB ext4, raw offsets and read-only remount
 ```
 
+All 10 additional runs of `/bin/probe-ext4` passed during the same boot,
+for 11 successful v2 runs in total. Each run reconstructed the sparse
+image from scratch, verified all three raw offsets and read all four
+files after a read-only remount. No ext4 errors appeared in the supplied
+serial output.
+
 This covers selected extents on a sparse RAM-backed image and a clean
 remount. Physical disks, MD RAID and persistence across resets remain untested.

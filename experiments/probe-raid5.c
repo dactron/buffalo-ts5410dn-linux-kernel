@@ -28,21 +28,12 @@ static int put(const char *path, const char *value)
 static int setup(void)
 {
 	struct statfs fs;
-	char path[128], value[64], size[32];
+	char path[128];
 	uint64_t bytes;
 	CHECK(getauxval(AT_PAGESZ) == 16384);
 	CHECK(statfs("/tmp", &fs) == 0 && fs.f_type == TMPFS_MAGIC);
 	CHECK(statfs("/sys", &fs) == 0 && fs.f_type == SYSFS_MAGIC);
 	CHECK(statfs(DIR, &fs) == 0 && fs.f_type != EXT4_SUPER_MAGIC);
-	CHECK(put("/sys/module/md_mod/parameters/new_array", "md0") == 0);
-	created = 1;
-	CHECK(put(MD "metadata_version", "none") == 0);
-	CHECK(put(MD "level", "raid5") == 0);
-	CHECK(put(MD "raid_disks", "4") == 0);
-	CHECK(put(MD "layout", "2") == 0);
-	CHECK(put(MD "chunk_size", "65536") == 0);
-	snprintf(size, sizeof(size), "%lld", STRIPES * CHUNK / 1024);
-	CHECK(put(MD "component_size", size) == 0);
 	for (int i = 0; i < 4; i++) {
 		char name[] = "/tmp/member-XXXXXX";
 		struct stat st;
@@ -58,6 +49,30 @@ static int setup(void)
 		loops[i] = open(path, O_RDONLY);
 		CHECK(loops[i] >= 0 && close(writer) == 0);
 		CHECK(ioctl(loops[i], BLKGETSIZE64, &bytes) == 0 && bytes == MEMBER);
+	}
+	return 0;
+}
+
+/* The four loop handles stay open between runs. Reassemble with the
+ * original slot numbers, leaving the omitted device entirely out of MD.
+ */
+static int assemble(int missing)
+{
+	char path[128], value[64], size[32];
+	CHECK(put("/sys/module/md_mod/parameters/new_array", "md0") == 0);
+	created = 1;
+	CHECK(put(MD "metadata_version", "none") == 0);
+	CHECK(put(MD "level", "raid5") == 0);
+	CHECK(put(MD "raid_disks", "4") == 0);
+	CHECK(put(MD "layout", "2") == 0);
+	CHECK(put(MD "chunk_size", "65536") == 0);
+	snprintf(size, sizeof(size), "%lld", STRIPES * CHUNK / 1024);
+	CHECK(put(MD "component_size", size) == 0);
+	for (int i = 0; i < 4; i++) {
+		struct stat st;
+		if (i == missing)
+			continue;
+		CHECK(fstat(loops[i], &st) == 0);
 		snprintf(value, sizeof(value), "7:%u", minor(st.st_rdev));
 		CHECK(put(MD "new_dev", value) == 0);
 		snprintf(path, sizeof(path), MD "dev-loop%d/size", i);
@@ -66,9 +81,28 @@ static int setup(void)
 		snprintf(value, sizeof(value), "%d", i);
 		CHECK(put(path, value) == 0);
 	}
-	/* Every member is a fresh, zero-filled sparse file. XOR is already zero. */
+	/* Initially all members are zero. Later assemblies follow a clean
+	 * unmount, MD stop and independent parity checks on this same set.
+	 */
 	CHECK(put(MD "resync_start", "none") == 0);
-	CHECK(put(MD "array_state", "active") == 0);
+	CHECK(put(MD "array_state", missing < 0 ? "active" : "readonly") == 0);
+	return 0;
+}
+
+static int stop_array(void)
+{
+	if (mounted) {
+		CHECK(umount(DIR) == 0);
+		mounted = 0;
+	}
+	if (created) {
+		CHECK(put(MD "array_state", "clear") == 0);
+		created = 0;
+		/* The pinned kernel removes the gendisk asynchronously. */
+		for (int i = 0; i < 500 && access("/sys/block/md0", F_OK) == 0; i++)
+			usleep(10000);
+		CHECK(access("/sys/block/md0", F_OK) < 0 && errno == ENOENT);
+	}
 	return 0;
 }
 
@@ -98,10 +132,9 @@ static int exercise_array(void)
 	CHECK(close(writer) == 0);
 	int dev = open(DEV, O_RDONLY);
 	CHECK(dev >= 0);
-	mounted = 1;
 	int result = run_ext4(DEV, dev, dev);
-	if (!result)
-		mounted = 0;
+	if (result)
+		umount(DIR);
 	CHECK(close(dev) == 0);
 	return result;
 }
@@ -142,15 +175,80 @@ static int check_members(void)
 	return 0;
 }
 
-int main(void)
+static int verify_reads(int fd)
 {
-	int failed = setup() || exercise_array();
-	if (mounted)
-		umount(DIR);
-	if (created)
-		CHECK(put(MD "array_state", "clear") == 0);
+	for (int i = 0; i < 3; i++)
+		CHECK(verify(fd, ((off_t)i << 44) + (1LL << 29), 0xa0+i) == 0);
+
+	/* Each disk carries data in three of the four stripes. Reading every
+	 * data chunk forces reconstruction even if a seed file was on parity.
+	 */
+	for (int s = 0; s < 4; s++)
+		for (int d = 0; d < 3; d++) {
+			off_t off = ((STRIPES - 4 + s) * 3 + d) * CHUNK;
+			for (int j = 0; j < CHUNK; j += sizeof(buf))
+				CHECK(verify(fd, off + j, pattern(s, d)) == 0);
+		}
+	return 0;
+}
+
+static int degraded(int missing)
+{
+	uint64_t bytes;
+	int readonly = 0;
+	char state[8], path[128];
+
+	CHECK(assemble(missing) == 0);
+	int status = open(MD "degraded", O_RDONLY);
+	CHECK(status >= 0);
+	CHECK(read(status, state, sizeof(state)) == 2 && !memcmp(state, "1\n", 2));
+	CHECK(close(status) == 0);
+	snprintf(path, sizeof(path), MD "dev-loop%d", missing);
+	CHECK(access(path, F_OK) < 0 && errno == ENOENT);
+
+	int dev = open(DEV, O_RDONLY);
+	CHECK(dev >= 0);
+	int ok = ioctl(dev, BLKROGET, &readonly) == 0 && readonly &&
+		 ioctl(dev, BLKGETSIZE64, &bytes) == 0 && bytes == CAPACITY;
+	CHECK(close(dev) == 0);
+	CHECK(ok);
+
+	/* Check the files before warming md0's page cache with raw reads. */
+	CHECK(mount(DEV, DIR, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC,
+		    "noload") == 0);
+	mounted = 1;
+	CHECK(exercise(-1, -1, 0) == 0);
+	CHECK(umount(DIR) == 0);
+	mounted = 0;
+	dev = open(DEV, O_RDONLY);
+	CHECK(dev >= 0);
+	int failed = ioctl(dev, BLKFLSBUF, 0) || verify_reads(dev);
+	CHECK(close(dev) == 0);
+	CHECK(!failed);
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc > 2 || (argc == 2 && strcmp(argv[1], "--degraded"))) {
+		fprintf(stderr, "Usage: probe-raid5 [--degraded]\n");
+		return 2;
+	}
+	int failed = setup() || assemble(-1) || exercise_array();
+	CHECK(stop_array() == 0);
 	CHECK(!failed);
 	CHECK(check_members() == 0);
 	puts("PASS: 4 x 14 TB RAID5, 38 TiB ext4 remount and member parity");
+	if (argc == 1)
+		return 0;
+	for (int i = 0; i < 4; i++) {
+		printf("Testing RAID5 without loop%d\n", i);
+		failed = degraded(i);
+		CHECK(stop_array() == 0);
+		CHECK(!failed);
+		printf("PASS: missing loop%d, ext4 and reconstructed reads\n", i);
+	}
+	CHECK(check_members() == 0);
+	puts("PASS: all four degraded RAID5 positions and final parity");
 	return 0;
 }

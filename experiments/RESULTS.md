@@ -121,3 +121,17 @@ rate-limited capacity-change log in `block/genhd.c`.
 
 These runs did not exercise degraded reads, rebuilds, persistent
 metadata, physical SATA or recovery after power loss.
+
+## Degraded RAID5 preparation (host only)
+
+The kernel and DTB matched the healthy RAID5 build byte for byte.
+The ARM read checker passed four synthetic reconstructions, each using
+three members, and rejected an injected bad byte in each case. The parity
+corruption test and packed 38 TiB filesystem checks passed again.
+Actual degraded MD assemblies await the NAS serial log.
+
+Replacement ramdisk (2040605 bytes)
+
+```
+ceb673686891702dd9b64db5515f1846d7fd3a606f7a6309292311cb683efc34  raid5-probe.uImage
+```

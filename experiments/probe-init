@@ -12,7 +12,7 @@ echo "Kernel page size in bytes: ${size:-unknown} (target 16384)"
 /bin/probe-memory || echo "Memory probe failed"
 if [ -x /bin/probe-raid5 ]; then
     if mount -t sysfs sysfs /sys && mount -t tmpfs -o size=256m tmpfs /tmp; then
-        /bin/probe-raid5 || echo "RAID5 probe failed"
+        /bin/probe-raid5 --degraded || echo "RAID5 probe failed"
     else
         echo "Cannot mount sysfs or tmpfs, skipping RAID5 probe"
     fi

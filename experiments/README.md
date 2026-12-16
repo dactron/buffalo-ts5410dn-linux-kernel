@@ -248,5 +248,29 @@ Use `reset-nas` to return to U-Boot.
 
 The host test runs the compiled checker on synthetic stripes, injects a
 parity error and verifies the packed filesystem with e2fsck and debugfs.
-Only a board run exercises the actual kernel MD path. This test does not
-cover degraded operation, rebuilds, persistent metadata or physical drives.
+It also reconstructs synthetic data from three members for each missing
+slot and tests the ARM read verifier with good and corrupted input.
+Only a board run exercises the actual kernel MD path.
+
+### Degraded RAID5 reads
+
+The RAID5 ramdisk now starts `/bin/probe-raid5 --degraded`. The initial
+healthy pass is a prerequisite. The probe retains all four RAM-backed
+loop devices and reassembles md0 read-only four times. Each assembly
+omits one different member and keeps the original slot numbers. Before
+mounting, the probe checks the missing member, degraded count, read-only
+flag and full array capacity.
+
+Each pass reads the four ext4 files with journal replay disabled. After
+unmounting and flushing the block cache it verifies the three raw offsets
+and every data chunk in the final four stripes. Each omitted member held
+three 64 KiB data chunks and one parity chunk there. MD stops between
+assemblies. A final independent check covers the same data and parity
+samples on the member files.
+
+Expect four missing-member passes followed by
+`PASS: all four degraded RAID5 positions and final parity`.
+Run `/bin/probe-raid5 --degraded` to repeat with fresh members, or
+`/bin/probe-raid5` for the healthy baseline only. This simulates a
+missing drive at clean assembly. Live failure, degraded writes, rebuilds,
+persistent metadata and physical drives remain outside this test.

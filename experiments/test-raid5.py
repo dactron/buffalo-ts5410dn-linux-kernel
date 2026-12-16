@@ -14,6 +14,7 @@ with tempfile.TemporaryDirectory() as work:
 #include "probe-raid5.c"
 #undef main
 int main(int argc, char **argv) {
+    if (argc == 2) return verify_reads(atoi(argv[1]));
     if (argc != 5) return 2;
     for (int i = 0; i < 4; i++) files[i] = atoi(argv[i+1]);
     return check_members();
@@ -30,7 +31,10 @@ int main(int argc, char **argv) {
         return subprocess.run(["qemu-arm", exe, *map(str, members)],
                               pass_fds=members, capture_output=True)
 
+    samples = []
+
     def write(stripe, offset, data):
+        samples.append((stripe, offset))
         order = ((0, 1, 2, 3), (3, 0, 1, 2), (2, 3, 0, 1), (1, 2, 3, 0))[stripe % 4]
         patterns = data + [data[0] ^ data[1] ^ data[2]]
         for disk, pattern in zip(order, patterns):
@@ -46,6 +50,33 @@ int main(int argc, char **argv) {
         for j in range(0, 65536, 4096):
             write(n-4+i, j, [16*i+x for x in (2, 3, 5)])
     check().check_returncode()
+
+    # Build sparse logical views using only the other three synthetic disks.
+    # This exercises the ARM verifier independently of Linux MD.
+    for missing in range(4):
+        logical = os.memfd_create("degraded")
+        for stripe, offset in samples:
+            physical = stripe * 65536 + offset
+            blocks = [0 if i == missing else
+                      int.from_bytes(os.pread(disk, 4096, physical), "little")
+                      for i, disk in enumerate(members)]
+            blocks[missing] = blocks[0] ^ blocks[1] ^ blocks[2] ^ blocks[3]
+            for column in range(3):
+                value = blocks[(column - stripe) % 4]
+                position = (3 * stripe + column) * 65536 + offset
+                os.pwrite(logical, value.to_bytes(4096, "little"), position)
+
+        def verify_view():
+            return subprocess.run(["qemu-arm", exe, str(logical)],
+                                  pass_fds=(logical,), capture_output=True)
+
+        verify_view().check_returncode()
+        os.pwrite(logical, b"\xff", n * 196608 - 1)
+        result = verify_view()
+        if result.returncode != 1 or b"buf[j] == pattern" not in result.stderr:
+            raise RuntimeError(f"Bad read went undetected with slot {missing} missing")
+        os.close(logical)
+    print("All four synthetic degraded views passed, corrupt reads rejected")
     os.pwrite(members[3 - ((n-1) % 4)], b"\xff", n*65536-1)
     result = check()
     if result.returncode != 1 or b"xor[j] == 0" not in result.stderr:

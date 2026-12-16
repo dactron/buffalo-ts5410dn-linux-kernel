@@ -5,7 +5,8 @@
 #undef main
 
 #define GIB (1LL << 30)
-static uint64_t scratch;
+#define MIB (1LL << 20)
+static off_t scratch[4];
 #define DISK_BYTES 14000519643136ULL
 static int disks[4];
 static unsigned char zeros[65536], sample[65536];
@@ -23,42 +24,56 @@ static int check_zero(int fd, off_t pos)
 	return memcmp(sample, zeros, sizeof(sample)) ? 1 : 0;
 }
 
-static int check_ranges(off_t start)
+static int check_range(int disk, off_t start)
 {
 	for (off_t pos = 0; pos < SMALL; pos += sizeof(sample)) {
-		for (int i = 0; i < 4; i++) {
-			int status = check_zero(disks[i], start + pos);
-			if (status) {
-				fprintf(stderr, "/dev/sd%c at byte %lld: %s\n", 'a'+i,
-					(long long)(start + pos), status < 0 ? "read failed" : "nonzero block");
-				return status;
-			}
-		}
+		int status = check_zero(disks[disk], start + pos);
+		if (status)
+			return status;
 	}
 	return 0;
 }
 
-static int select_range(int requested)
+static int allowed(off_t start)
 {
-	for (int g = 1; g <= 149; g++) {
-		if (g == 100 || (requested && requested != g))
-			continue;
-		int status = check_ranges(g * GIB);
-		if (status < 0)
-			return 1;
-		if (!status) {
-			scratch = g * GIB;
-			printf("PASS: four zero-filled 32 MiB ranges at %d GiB\n", g);
-			if (!requested)
-				printf("Manual write command: /bin/probe-rebuild --write-scratch %d\n", g);
-			return 0;
-		}
-	}
-	fprintf(stderr, "No common blank candidate in selection. No writes.\n");
-	return 1;
+	return start >= GIB && start <= 150 * GIB - SMALL &&
+	       start != 100 * GIB && start % SMALL == 0;
 }
 
-static int preflight(int requested)
+static int select_ranges(const off_t *requested)
+{
+	for (int i = 0; i < 4; i++) {
+		off_t pos = requested ? requested[i] : GIB;
+		CHECK(allowed(pos));
+		for (; pos < 150 * GIB; pos += SMALL) {
+			if (!allowed(pos))
+				continue;
+			if (!requested && !(pos % (16 * GIB)))
+				printf("Scanning sd%c at %lld GiB\n", 'a'+i, pos / GIB);
+			int status = check_range(i, pos);
+			if (!status)
+				break;
+			if (status < 0 || requested) {
+				fprintf(stderr, "sd%c range failed at %lld MiB. No writes.\n",
+					'a'+i, pos / MIB);
+				return 1;
+			}
+		}
+		if (!allowed(pos)) {
+			fprintf(stderr, "No blank candidate on sd%c. No writes.\n", 'a'+i);
+			return 1;
+		}
+		scratch[i] = pos;
+		printf("sd%c blank 32 MiB at %lld MiB\n", 'a'+i, pos / MIB);
+	}
+	puts("PASS: four zero-filled 32 MiB ranges");
+	if (!requested)
+		printf("Manual write command: /bin/probe-rebuild --write-mib %lld %lld %lld %lld\n",
+		       scratch[0]/MIB, scratch[1]/MIB, scratch[2]/MIB, scratch[3]/MIB);
+	return 0;
+}
+
+static int preflight(const off_t *requested)
 {
 	struct statfs fs;
 	CHECK(getauxval(AT_PAGESZ) == 16384);
@@ -94,7 +109,7 @@ static int preflight(int requested)
 		int sector;
 		CHECK(ioctl(fd, BLKSSZGET, &sector) == 0 && sector == 512);
 	}
-	return select_range(requested);
+	return select_ranges(requested);
 }
 
 static int bind_ranges(void)
@@ -107,11 +122,11 @@ static int bind_ranges(void)
 		int fd = open(path, O_RDWR);
 		CHECK(fd >= 0);
 		struct loop_config cfg = { .fd = disks[i], .info = {
-			.lo_offset = scratch, .lo_sizelimit = SMALL, .lo_flags = LO_FLAGS_AUTOCLEAR
+			.lo_offset = scratch[i], .lo_sizelimit = SMALL, .lo_flags = LO_FLAGS_AUTOCLEAR
 		}};
 		CHECK(ioctl(fd, LOOP_CONFIGURE, &cfg) == 0);
 		CHECK(ioctl(fd, LOOP_GET_STATUS64, &info) == 0);
-		CHECK(info.lo_number == (unsigned)i + 4 && info.lo_offset == scratch &&
+		CHECK(info.lo_number == (unsigned)i + 4 && info.lo_offset == (uint64_t)scratch[i] &&
 		      info.lo_sizelimit == SMALL && !(info.lo_flags & LO_FLAGS_READ_ONLY));
 		CHECK(ioctl(fd, BLKGETSIZE64, &bytes) == 0 && bytes == SMALL);
 		loops[i+4] = files[i+4] = open(path, O_RDONLY);
@@ -150,7 +165,8 @@ static int rebuild(void)
 		CHECK(fsync(fd) == 0 && close(fd) == 0);
 	}
 	CHECK(flush_ranges() == 0);
-	CHECK(check_ranges(scratch) == 0);
+	for (int i = 0; i < 4; i++)
+		CHECK(check_range(i, scratch[i]) == 0);
 	puts("PASS: all four scratch ranges restored to zero");
 	return 0;
 }
@@ -159,17 +175,18 @@ static int rebuild(void)
 int main(int argc, char **argv)
 {
 	setbuf(stdout, NULL);
-	int run = 0;
-	if (argc != 1) {
-		CHECK(argc == 3 && !strcmp(argv[1], "--write-scratch"));
+	if (argc == 1)
+		return preflight(NULL);
+	CHECK(argc == 6 && !strcmp(argv[1], "--write-mib"));
+	off_t requested[4];
+	for (int i = 0; i < 4; i++) {
 		char *end;
-		long g = strtol(argv[2], &end, 10);
-		CHECK(!*end && g >= 1 && g <= 149 && g != 100);
-		run = g;
+		long n = strtol(argv[i+2], &end, 10);
+		CHECK(!*end && n >= 1024 && n < 150 * 1024);
+		requested[i] = n * MIB;
+		CHECK(allowed(requested[i]));
 	}
-	CHECK(preflight(run) == 0);
-	if (!run)
-		return 0;
+	CHECK(preflight(requested) == 0);
 	int result = rebuild();
 	if (stop_small())
 		return 1;

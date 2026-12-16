@@ -378,14 +378,16 @@ setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=
 bootz 0x08000000 0x10000000 0x07000000
 ```
 
-The read-only search checks 32 MiB at whole GiB offsets 1 through 149,
+The read-only search checks each disk independently in 32 MiB steps
+from 1 GiB up to but excluding 150 GiB,
 excluding the previously rejected 100 GiB position. It skips a candidate
 on nonzero data and stops on a short read or I/O error. Partition 3 starts
 at sector 314574848. Zero contents alone cannot prove ownership. Use only
 with this known scratch layout.
 
 After both probes pass, run the exact command printed by the probe
-(`/bin/probe-rebuild --write-scratch N` where N is the selected GiB offset).
+(`/bin/probe-rebuild --write-mib A B C D` with offsets in MiB for
+sda, sdb, sdc and sdd in that order).
 This **writes 32 MiB per disk**. If the range has changed the command
 aborts without selecting a different location. Check `cat /proc/mdstat`
 afterwards.

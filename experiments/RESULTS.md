@@ -288,3 +288,20 @@ remains untested.
 ```
 cb7a43ee2a377fbe8c8ef7a32102d0dea291eb5f349978fc9143f40190abd6c5  rebuild-probe.uImage
 ```
+
+## Shared offset scan on the TS5410DN
+
+All four disks passed geometry checks. All 148 sampled whole GiB offsets
+were rejected. The first nonzero block reported was on sdb at 3 GiB
+and on sda for the other 147 candidates. The scan stopped each candidate
+at its first mismatch. No disk writes or MD rebuild occurred.
+
+The replacement selector checks up to 4767 aligned ranges per disk,
+allowing different offsets. Under qemu-arm, test-rebuild.py selected
+four distinct ranges and rejected changed data and a short read.
+All 128 PTE slots passed. The kernel and DTB match the staged files.
+The new selector and physical rebuild await a board run.
+
+```
+a48a9b9f4db42bb0047d85e20cd2b863e6aedc16ec2b74afafe9f957a3c8211d  rebuild-probe.uImage
+```

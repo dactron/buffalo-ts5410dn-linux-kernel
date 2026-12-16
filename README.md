@@ -32,6 +32,37 @@ Use `mdadm` in Debian to manage arrays. Kernel RAID autodetection is disabled.
 This ARM32 build uses 4 KiB pages. Keep each array and filesystem below
 16 TiB. Enabling RAID does not add large-volume support.
 
+## UART login on Debian 13
+
+The 4 KiB kernel already supports the UART. The boot command below uses
+`console=ttyS0,115200`. Debian's systemd normally starts a serial login
+automatically. If the kernel prints messages but Debian times out waiting
+for `dev-ttyS0.device`, check that **udev is installed in the Debian NFS
+root**. The kernel build leaves that root separate.
+
+On a running NAS, use SSH as root to install the dependency if missing
+and enable the login prompt persistently.
+
+```sh
+apt-get update
+apt-get install udev
+systemctl enable --now serial-getty@ttyS0.service
+systemctl is-active systemd-udevd.service dev-ttyS0.device serial-getty@ttyS0.service
+```
+
+For an offline Debian root with udev already installed, run this on the
+build host with the path to your export. It enables the service for the
+next boot without executing ARM programs or restarting host services.
+
+```sh
+sudo ./enable-uart-login.sh /path/to/debian-nfs-root
+```
+
+Use 115200 baud, 8N1 and press Enter after boot. Expect `ts5410 login:`
+with the configured hostname. Leave `ttyUSB0` for the Micon controller.
+No kernel or initramfs rebuild is required. If adding udev, review the
+interface names below before rebooting an NFS-root system.
+
 ## Boot over TFTP with U-Boot
 
 Copy `zImage`, `alpine-ts5410dn.dtb`, and `initramfs-trixie-nfs.uImage` from the same build into `ts5410/` under your TFTP root.

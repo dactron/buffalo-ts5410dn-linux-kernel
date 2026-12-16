@@ -86,10 +86,30 @@ remount. Physical disks, MD RAID and persistence across resets remain untested.
 The 16 KiB RAID5 build passed the PTE test. Under qemu-arm the member
 checker accepted synthetic stripes and rejected a single corrupted parity
 byte. The reconstructed 38 TiB image passed e2fsck and all three debugfs
-seed reads. The MD array and ext4-on-RAID5 boot test await hardware results.
+seed reads.
 
 ```
 2fc8db7037fa1a243fd4aebfe65c73f52bcb20e57a8f93b2a09022dd3a6e59e2  zImage
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 9e5941b268330e2b52c83df75539bfda1902dfe3e435b30550310d1e52aa769e  raid5-probe.uImage
 ```
+
+## RAID5 hardware boot, first pass
+
+The TS5410DN reported AT_PAGESZ 16384. Linux MD activated all four
+14 TB RAM-backed loop members using RAID5 layout 2. The array exposed
+82031249664 sectors (41999999827968 bytes). The 38 TiB ext4 filesystem
+mounted read-write, then unmounted. The probe verified md0 offsets
+536870912, 17592722915328 and 35184908959744, mounted read-only, checked
+all four files and unmounted again. After md0 stopped, independent member
+reads confirmed sampled data placement and XOR parity at those offsets
+and across the last four stripes.
+
+```text
+PASS: 4 x 14 TB RAID5, 38 TiB ext4 remount and member parity
+```
+
+MD logged a legacy async del_gendisk deprecation warning during array
+creation. The probe used sysfs directly. No mdadm binary was involved.
+This single run did not exercise degraded reads, rebuilds, persistent
+metadata, physical SATA or recovery after power loss.

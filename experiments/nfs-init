@@ -1,0 +1,56 @@
+#!/bin/sh
+# The lower filesystem stays read-only. Keep PID 1 and recovery in RAM.
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+exec </dev/console >/dev/console 2>&1
+
+diagnostic() {
+    /bin/probe-memory || return 1
+    for d in sda sdb sdc sdd; do
+        blockdev --setro "/dev/$d" || return 1
+        [ "$(blockdev --getro "/dev/$d")" = 1 ] || return 1
+        [ "$(blockdev --getro "/dev/${d}3")" = 1 ] || return 1
+    done
+    echo "Four disks and partition 3 read-only"
+    insmod /al_eth.ko || return 1
+    ip link set lo up || return 1
+    ip link set eth0 up || return 1
+    ip addr add 192.168.0.170/24 dev eth0 || return 1
+    ip -4 addr show eth0
+    ping -c 3 -w 15 192.168.0.141 || echo "No ping reply, trying NFS"
+    mkdir -p /lower /ram /debian /dev/pts || return 1
+    mount -t devpts devpts /dev/pts -o mode=0620,gid=5 || return 1
+    mount -t tmpfs -o size=256m tmpfs /ram || return 1
+    mkdir /ram/upper /ram/work || return 1
+    mount -t nfs -o ro,vers=4.2,tcp 192.168.0.141:/ /lower || return 1
+    mount -t overlay overlay -o lowerdir=/lower,upperdir=/ram/upper,workdir=/ram/work /debian || return 1
+    for d in dev proc sys; do
+        mount -o bind "/$d" "/debian/$d" || return 1
+    done
+    mount -o bind /dev/pts /debian/dev/pts || return 1
+    mount -t tmpfs -o size=32m tmpfs /debian/run || return 1
+    mkdir -p /debian/run/sshd /debian/run/bin || return 1
+    cp /bin/busybox /debian/run/bin/busybox || return 1
+    install -m755 /debian-reset /debian/run/bin/reset-nas || return 1
+    for app in grep xargs find hostname; do
+        ln -s busybox "/debian/run/bin/$app" || return 1
+    done
+    hostname ts5410
+    cp /sshd_config /debian/run/sshd_config || return 1
+    cp /debian-session /debian/run/debian-session || return 1
+    if cmp -s /client.pub /lower/home/dactron/.ssh/authorized_keys; then
+        cp /client.pub /debian/run/authorized_keys || return 1
+        chmod 644 /debian/run/authorized_keys || return 1
+    else
+        echo "Authorized key changed, SSH disabled"
+    fi
+    chroot /debian /run/bin/busybox sh /run/debian-session
+}
+
+sleep 5
+diagnostic || echo "NFS diagnostic stopped. Inspect dmesg and /proc/mounts."
+echo "Initramfs shell. Run reset-nas to restart."
+while true; do /bin/sh -i; done

@@ -312,3 +312,34 @@ The board passed the 16 KiB memory and four geometry checks. The probe
 found 32 MiB of zeros at 2688 MiB on sda. No tested candidate on sdb
 qualified, so it stopped before scanning sdc or sdd. No writes or
 rebuild occurred. The scan does not establish that all space is in use.
+
+## 16 KiB NFS diagnostic build
+
+The rebuild zImage lacks NET and MODULES. The ts5410 NFS ramdisk's
+BusyBox has a LOAD segment at 0x1454d4 with file offset 0x1344d4 and
+fails the 16 KiB check. The original 16-CPU kernel configuration exceeded
+the ARM fixmap window. The dedicated Alpine build uses four CPUs.
+
+The NFS image built with PAGE_SHIFT=14, networking, OverlayFS, NFSv4.2,
+SATA, RAID10 and RAID456. MD autodetection is off. All 128 PTE slots
+passed six transitions. al_eth.ko linked with no module dependencies.
+Driver warnings include fallthrough, missing prototypes, unused functions
+and a 3208-byte frame in al_serdes_25g_calc_eye_size.
+
+The Trixie /usr scan flagged 24 of 976 ARM files. The diagnostic subset
+passed 47 ELF layout checks. Under qemu-arm, Bash 5.2.37 and mdadm 4.4
+ran and sshd accepted the key-only configuration. The packaged memory
+test passed with QEMU's 4096-byte pages. The static BusyBox came from
+the RAID10 lab initramfs tree (SHA256
+911941f13fd42957875c1bf3d249346b1f08e981df84a2a66c51364149cdf0e0).
+The extracted module matched the build. The packaged public key matched
+the export. No private key was packaged.
+
+Hardware Ethernet, Debian execution on 16 KiB pages, NFS and SSH
+login still require a NAS boot. These hashes identify the local files.
+
+```
+b47842f0cf74b7b0d6de3d5a1ab8a3369ad806b93a5069fcaf416c03cae174a2  zImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+e9f5720b96c5746b63d24eb9291448fe351cb243dfcd7676ec578b2022c10d77  initramfs-trixie-nfs.uImage
+```

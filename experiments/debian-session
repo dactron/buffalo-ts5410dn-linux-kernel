@@ -1,0 +1,16 @@
+#!/run/bin/busybox sh
+export PATH=/run/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=vt100 LC_ALL=C
+size=$(/usr/bin/getconf PAGESIZE) || exit 1
+echo "Debian userspace page size $size"
+[ "$size" = 16384 ] || exit 1
+/usr/sbin/mdadm --version || exit 1
+cat /proc/mdstat
+for d in /dev/sd[a-d]3; do
+    echo "$d"
+    /usr/sbin/mdadm --examine --brief "$d" || echo "No readable MD signature"
+done
+if [ -f /run/authorized_keys ] && /usr/sbin/sshd -t -f /run/sshd_config; then
+    /usr/sbin/sshd -e -f /run/sshd_config && echo "SSH listening on 192.168.0.170"
+fi
+echo "Debian NFS diagnostic. Root changes are temporary. Type exit for initramfs."
+exec /bin/bash --noprofile --norc -i

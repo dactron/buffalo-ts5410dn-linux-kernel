@@ -399,3 +399,61 @@ across all 128 MiB. On success it restores and checks the original zeros.
 If interrupted or unsuccessful, test patterns may remain. Save the log
 and stop there. A subsequent preflight refuses nonzero ranges. This test
 does not exercise persistent MD metadata or a full 14 TB member rebuild.
+
+## 16 KiB Debian NFS diagnostic
+
+Keep the three files together. The scratch rebuild kernel has networking
+and modules disabled. The original ts5410 ramdisk uses a 4 KiB BusyBox
+and a driver built for a different kernel. Mixing these prevents NFS boot.
+
+Use an initialized output/lpae16/linux source tree from the probe build.
+This lab profile assumes the existing Trixie armhf export at
+192.168.0.141:/ (NFSv4.2), the NAS at 192.168.0.170/24 on eth0 and the
+dactron account with one authorized Ed25519 key. Connect the 10 GbE port
+on the trusted lab LAN. Keep the known-good boot directory unchanged.
+
+```bash
+bb=/path/to/16k-compatible/static/armhf/busybox
+./experiments/test-nfs.sh /srv/nfs/ts5410-trixie-armhf "$bb"
+./experiments/build-nfs.sh
+./experiments/pack-nfs.sh "$bb" "$HOME/.ssh/id_ed25519.pub"
+(cd output/lpae16/boot-nfs && sha256sum -c SHA256SUMS)
+sudo mkdir -p /srv/tftp/ts5410-nfs16
+sudo cp output/lpae16/boot-nfs/* /srv/tftp/ts5410-nfs16/
+```
+
+U-Boot settings are temporary. Stop if any transfer fails.
+
+```
+setenv ipaddr 192.168.0.170
+setenv serverip 192.168.0.141
+setenv netmask 255.255.255.0
+setenv ethact al_eth0
+setenv ethprime al_eth0
+tftpboot 0x08000000 ts5410-nfs16/zImage
+tftpboot 0x07000000 ts5410-nfs16/alpine-ts5410dn.dtb
+tftpboot 0x10000000 ts5410-nfs16/initramfs-trixie-nfs.uImage
+setenv initrd_high 0xffffffff
+setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=/init
+bootz 0x08000000 0x10000000 0x07000000
+```
+
+The initramfs retains PID 1 and a serial recovery shell. It checks memory,
+sets sda through sdd read-only and verifies partition 3 inherits that state.
+It brings up the matching Ethernet driver, mounts the existing Debian export
+read-only and uses OverlayFS with a temporary RAM upper layer. In a chroot,
+Debian getconf must report 16384 before mdadm examines the four partitions.
+No array assembly or filesystem creation is requested. The root serial
+shell and /dev/mem are for supervised lab use only.
+
+The SSH daemon uses the existing Debian host key, listens on the NAS IP
+and accepts public-key authentication for dactron only. It starts only
+when the packaged public key matches the export's authorized_keys exactly.
+Use `ssh dactron@192.168.0.170` and check `getconf PAGESIZE` and
+`cat /proc/mdstat`. Save the serial log. Use `exit` at the Debian serial
+prompt to return to the initramfs, then `reset-nas` to reboot.
+
+This is a diagnostic subset. The serial shell puts BusyBox grep, find,
+xargs and hostname first in PATH. Debian systemd and fio still need
+compatible libraries. The ELF and qemu-user checks cannot establish
+hardware Ethernet, NFS, SSH or page-size behavior.

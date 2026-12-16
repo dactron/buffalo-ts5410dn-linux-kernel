@@ -683,3 +683,18 @@ remains pending.
 b814bcde55f7d18a2072af693fb5c8695d1c93bf3afba8ed9d01fb889ff77ff2  replay4k.uImage
 cc9332b73e71f81c8cdb4d81c9251822c5fee7f3dbde75cb9f25585bdec6ec14  zImage
 ```
+
+### TS5410DN replay4k boot run
+
+Both synthetic recovery cases passed on the 38 TiB sparse RAM RAID5 fixture
+with 4 KiB pages. Without a commit record, ext4 completed recovery and all
+three original directory blocks were preserved. Only the committed case
+logged high-block replay at 4295163904 and 8590131200, corresponding to
+16 TiB + 768 MiB and 32 TiB + 768 MiB. All three raw directories matched
+the committed journal images after MD stop.
+
+Both cases passed the recovery flag and parity checks and two fresh read-only
+assemblies with journal loading disabled. MD logged the read-only superblock
+warning during those assemblies and stopped after each pass. This covers a
+single synthetic transaction with a low journal. Live power loss, revoke
+handling and physical persistence remain untested.

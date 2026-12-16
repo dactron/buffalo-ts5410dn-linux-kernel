@@ -485,3 +485,27 @@ it could not update a read-only array superblock on both assemblies.
 This demonstrates read-only access to the marked image. It does not
 test writable ext4, persistence, general metadata placement or high
 file offsets within a single file.
+
+## TS5410DN ro4k repeat test
+
+The stop-on-failure loop reached iteration 10 and completed both
+read-only passes. The last iteration also passed the direct I/O and
+parity checks and rejected the writable-device control with EFBIG.
+MD stopped with no active arrays or unused devices listed. MemAvailable
+was 3,863,736 kB with zero Dirty and Writeback. The supplied log filter
+showed no matches. A single memory snapshot cannot establish a leak rate.
+
+## 4 KiB overwrite prototype (host only)
+
+The build checked the slot inode locations and the internal journal
+(blocks 262144 through 270335). The packed 38 TiB image passed e2fsck
+and debugfs placement checks. Under qemu-arm the overwrite routine
+updated three temporary files and rejected a second attempt with
+unexpected seed bytes. Actual MD, journaling and remount checks remain
+pending on the TS5410DN.
+
+```
+08cba1d6d68f632475a99bcdd2aee4516303c03c187148efddd9f15e40cce64b  zImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+2d15abe43fa5f98c34fbda38406074ba44df9b4b27d4a58a1549c4a1f8f72f87  write4k.uImage
+```

@@ -6,7 +6,7 @@ import tempfile
 import sys
 
 root = Path(__file__).resolve().parents[1]
-profile = "ro4k" if sys.argv[1:] == ["ro4k"] else "direct4k"
+profile = sys.argv[1] if sys.argv[1:] else "direct4k"
 image = root / f"output/lpae16/boot-{profile}/{profile}.uImage"
 with tempfile.TemporaryDirectory() as work:
     src = Path(work) / "check.c"
@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory() as work:
 #undef main
 int main(int argc, char **argv) {
     CHECK(argc == 3);
+    if (*argv[2] == 'f') return overwrite_files(".");
     int fd = atoi(argv[1]);
     if (*argv[2] == 'w') return direct_patterns(fd, 1);
     if (*argv[2] == 'r') return direct_patterns(fd, 0);
@@ -56,9 +57,18 @@ int main(int argc, char **argv) {
     os.ftruncate(fd, 0)
     os.ftruncate(fd, 38 << 40)
     run("u").check_returncode()
-    if profile == "ro4k":
-        assert os.pread(fd, 16, 1024+120).rstrip(b"\0") == b"ts5410-ro4k"
-        assert "--ro4k" in (Path(work) / "init").read_text()
+    if profile == "write4k":
+        slots = [Path(work) / f"slot{i}" for i in range(3)]
+        for i, path in enumerate(slots):
+            path.write_bytes(bytes([0x30+i])*4096)
+        run("f").check_returncode()
+        for i, path in enumerate(slots):
+            assert path.read_bytes() == bytes([0xa0+i])*4096
+        assert run("f").returncode == 1
+        print("ARM overwrite and wrong-seed rejection passed")
+    if profile in ("ro4k", "write4k"):
+        assert os.pread(fd, 16, 1024+120).rstrip(b"\0") == ("ts5410-"+profile).encode()
+        assert "--"+profile in (Path(work) / "init").read_text()
         for i in range(3):
             block = subprocess.check_output(["debugfs", "-R", f"blocks /slot{i}",
                                              f"/proc/self/fd/{fd}"], pass_fds=(fd,))

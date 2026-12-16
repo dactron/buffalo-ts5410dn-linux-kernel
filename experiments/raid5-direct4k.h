@@ -18,7 +18,36 @@ static int direct_patterns(int fd, int write_pass)
 	return 0;
 }
 
-static int read_window_files(void)
+static int overwrite_files(const char *dir)
+{
+	for (int i = 0; i < 3; i++) {
+		char path[128];
+		snprintf(path, sizeof(path), "%s/slot%d", dir, i);
+		int fd = open(path, O_RDWR);
+		CHECK(fd >= 0 && verify(fd, 0, 0x30+i) == 0);
+		memset(buf, 0xa0+i, sizeof(buf));
+		CHECK(pwrite(fd, buf, sizeof(buf), 0) == sizeof(buf));
+		CHECK(fsync(fd) == 0 && close(fd) == 0);
+	}
+	return 0;
+}
+
+static int overwrite_array(void)
+{
+	CHECK(mount(DEV, DIR, "ext4", MS_NODEV | MS_NOSUID | MS_NOEXEC,
+		    "noinit_itable,data=ordered") == 0);
+	mounted = 1;
+	CHECK(overwrite_files(DIR) == 0);
+	CHECK(umount(DIR) == 0);
+	mounted = 0;
+	CHECK(stop_array() == 0);
+	for (int i = 0; i < 3; i++)
+		CHECK(check_stripe(((off_t)i << 44) + (1LL << 29), 0xa0+i) == 0);
+	puts("PASS: ext4 overwrites, raw member data and parity after MD stop");
+	return 0;
+}
+
+static int read_window_files(int overwrite)
 {
 	int fd;
 
@@ -29,7 +58,7 @@ static int read_window_files(void)
 		char path[64];
 		snprintf(path, sizeof(path), DIR "/slot%d", i);
 		fd = open(path, O_RDONLY);
-		CHECK(fd >= 0 && verify(fd, 0, 0x30+i) == 0 && close(fd) == 0);
+		CHECK(fd >= 0 && verify(fd, 0, (overwrite ? 0xa0 : 0x30)+i) == 0 && close(fd) == 0);
 	}
 	CHECK(umount(DIR) == 0);
 	mounted = 0;
@@ -78,6 +107,8 @@ static int direct_array(int windows)
 	puts("CONTROL: ext4 rejected 38 TiB on writable md0 with EFBIG");
 	if (!windows)
 		return 0;
+	if (windows == 2)
+		CHECK(overwrite_array() == 0);
 	for (int pass = 0; pass < 2; pass++) {
 		int ro = 0;
 		CHECK(stop_array() == 0);
@@ -85,7 +116,7 @@ static int direct_array(int windows)
 		fd = open(DEV, O_RDONLY);
 		CHECK(fd >= 0 && ioctl(fd, BLKROGET, &ro) == 0 && ro);
 		CHECK(close(fd) == 0);
-		CHECK(read_window_files() == 0);
+		CHECK(read_window_files(windows == 2) == 0);
 		printf("PASS: 38 TiB read-only ext4, three seed files, pass %d\n", pass+1);
 	}
 	return 0;

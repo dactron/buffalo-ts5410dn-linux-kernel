@@ -89,3 +89,26 @@ and supports neither high buffered raw-device access nor high metadata
 writeback. General invalidation, writable mounts, journal replay, online
 resize and persistent arrays are outside the test. Do not boot this
 kernel against real storage. No Debian package changes are required.
+
+## Existing-file overwrite experiment
+
+Use the RAM-only write4k bundle with SATA disabled. From the repo root:
+
+```sh
+experiments/build-ro4k.sh write4k
+sudo install -D -m644 -t /srv/tftp/ts5410-write4k output/lpae16/boot-write4k/*
+cat experiments/write4k.uboot
+```
+
+The additional patch accepts a separate test label, boot flag and exact
+array geometry. The initial read-only noload mount on writable md0 must
+still fail. The next mount uses ordered journaling. The test overwrites
+one initialized 4 KiB block in each existing seed file and calls fsync.
+After unmount and MD teardown it checks the member offsets and parity.
+Two read-only MD assemblies then verify the changed bytes via the buffer
+windows and regular files. The host checks journal and inode placement
+before packing the image.
+
+High metadata windows remain disabled for the writable mount. This is
+limited to the generated layout with low journal and inode blocks.
+Do not use it for general writes, real disks, allocation, or recovery.

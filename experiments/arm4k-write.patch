@@ -1,0 +1,77 @@
+--- a/fs/ext4/super.c
++++ b/fs/ext4/super.c
+@@ -4934,21 +4934,51 @@
+ }
+ __setup("ts5410_ro4k=", ts5410_ro_setup);
+ 
++static bool ts5410_write_test __ro_after_init;
++
++static int __init ts5410_write_setup(char *value)
++{
++	ts5410_write_test = !strcmp(value, "1");
++	return 1;
++}
++__setup("ts5410_write4k=", ts5410_write_setup);
++
+ /* The RAM fixture has three known 4 KiB blocks at matching low indices. */
+ static int ts5410_ro_geometry(struct super_block *sb, struct ext4_super_block *es)
+ {
+ 	struct buffer_head *heads[3] = {};
+ 	int err = -EIO;
+ 
+-	if (!ts5410_ro_test || sb->s_blocksize != PAGE_SIZE || !sb_rdonly(sb) ||
+-	    !test_opt(sb, NOLOAD) || !bdev_read_only(sb->s_bdev) ||
+-	    sb->s_bdev->bd_dev != MKDEV(9, 0) ||
++	bool write_fixture = ts5410_write_test &&
++		!memcmp(es->s_volume_name, "ts5410-write4k", sizeof("ts5410-write4k"));
++
++	if (sb->s_blocksize != PAGE_SIZE || sb->s_bdev->bd_dev != MKDEV(9, 0) ||
+ 	    ext4_blocks_count(es) != (38ULL << 28) ||
+-	    sb_bdev_nr_blocks(sb) < ext4_blocks_count(es) ||
+-	    memcmp(es->s_volume_name, "ts5410-ro4k", sizeof("ts5410-ro4k")) ||
++	    sb_bdev_nr_blocks(sb) != 10253906208ULL ||
+ 	    ext4_has_feature_journal_needs_recovery(sb) || es->s_last_orphan)
+ 		return -EFBIG;
+ 
++	if (!write_fixture && (!ts5410_ro_test ||
++	    memcmp(es->s_volume_name, "ts5410-ro4k", sizeof("ts5410-ro4k"))))
++		return -EFBIG;
++
++	if (!sb_rdonly(sb)) {
++		/* Only the generated fixture, with existing initialized extents
++		 * and the journal and inode table in the low window. Leave
++		 * high buffer mappings disabled throughout the writable mount.
++		 */
++		if (!write_fixture || bdev_read_only(sb->s_bdev) ||
++		    test_opt(sb, NOLOAD) ||
++		    !ext4_has_feature_journal(sb) || es->s_journal_dev ||
++		    le32_to_cpu(es->s_journal_inum) != EXT4_JOURNAL_INO ||
++		    le16_to_cpu(es->s_state) != EXT4_VALID_FS)
++			return -EFBIG;
++		ext4_msg(sb, KERN_INFO, "TS5410: RAM overwrite test, low metadata only");
++		return 0;
++	}
++	if (!test_opt(sb, NOLOAD) || !bdev_read_only(sb->s_bdev))
++		return -EFBIG;
++
+ 	ts5410_enable_high(sb->s_bdev);
+ 	for (int i = 0; i < ARRAY_SIZE(heads); i++) {
+ 		sector_t block = ((u64)i << 32) + 131072;
+@@ -4958,7 +4988,7 @@
+ 			goto out;
+ 	}
+ 	for (int i = 0; i < ARRAY_SIZE(heads); i++) {
+-		if (memchr_inv(heads[i]->b_data, 0x30 + i, PAGE_SIZE))
++		if (memchr_inv(heads[i]->b_data, (write_fixture ? 0xa0 : 0x30) + i, PAGE_SIZE))
+ 			goto out;
+ 	}
+ 	ext4_msg(sb, KERN_INFO, "TS5410: three independent buffer windows verified");
+@@ -6765,7 +6795,7 @@
+ #endif
+ 
+ 
+-	if (ts5410_ro_test && sb->s_blocksize == PAGE_SIZE &&
++	if ((ts5410_ro_test || ts5410_write_test) && sb->s_blocksize == PAGE_SIZE &&
+ 	    ext4_blocks_count(sbi->s_es) > (1ULL << 32) &&
+ 	    !(fc->sb_flags & SB_RDONLY))
+ 		return -EROFS;

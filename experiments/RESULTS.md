@@ -660,3 +660,26 @@ superblock warning. The array stopped after pass two.
 
 This verifies goal-directed reuse across the three windows with clean
 unmounts. Recovery of an interrupted journal transaction remains untested.
+
+### TS5410DN reclaim4k repeats
+
+The stop-on-failure loop reached iteration five. The supplied final run
+verified all three freed clusters, 3/3 controlled reuse with mask 0x7,
+parity and both read-only reassemblies. No MD arrays or unused members
+remained. Memory was 37 MiB used and 3763 MiB available with zero swap.
+The supplied kernel error filter returned no matches.
+
+### replay4k host validation
+
+The ARM fixture preparation ran under QEMU. Independent e2fsck recovery
+of the packed fixture preserved all three original directory blocks without
+the commit record and restored all three journal images with the commit.
+Full block comparisons, recovery flag clearance and subsequent e2fsck -fn
+passed in both cases. The reclaim4k regression passed. NAS JBD2 replay
+remains pending.
+
+```
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+b814bcde55f7d18a2072af693fb5c8695d1c93bf3afba8ed9d01fb889ff77ff2  replay4k.uImage
+cc9332b73e71f81c8cdb4d81c9251822c5fee7f3dbde75cb9f25585bdec6ec14  zImage
+```

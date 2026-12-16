@@ -6,7 +6,8 @@ import subprocess
 import sys
 import tempfile
 
-directories = sys.argv[2:] in (["dir4k"], ["alloc4k"], ["reuse4k"])
+replay = sys.argv[2:] == ["replay4k"]
+directories = replay or sys.argv[2:] in (["dir4k"], ["alloc4k"], ["reuse4k"])
 overwrite = directories or sys.argv[2:] == ["write4k"]
 windows = overwrite or sys.argv[2:] == ["ro4k"]
 SIZE = (38 if windows or sys.argv[2:] == ["raid5"] else 40) << 40
@@ -52,6 +53,10 @@ if directories:
             commands=f"eo {name}\nset_bmap 0 {block}\nec\n")
         os.pwrite(fd, data, block * BLOCK)
 
+if replay:
+    for i in range(3):
+        run("debugfs", "-w", "-R", f"ln /slot{i} /win{i}/before")
+
 # set_bmap edits extents only. Reconcile allocation maps, then require a clean check.
 run("e2fsck", "-fy", allowed=(0, 1))
 run("e2fsck", "-fn")
@@ -74,6 +79,28 @@ for i, block in enumerate(blocks):
         raise RuntimeError(f"slot{i} mapping changed")
     os.pwrite(fd, bytes([0x30 + i]) * BLOCK, block * BLOCK)
     print(f"slot{i} at byte {block * BLOCK}")
+
+if replay:
+    old = [os.pread(fd, BLOCK, b*BLOCK) for b in dirblocks]
+    with tempfile.TemporaryDirectory() as work:
+        payload = work + "/transaction"
+        with open(payload, "wb") as stream:
+            for i, b in enumerate(dirblocks):
+                run("debugfs", "-w", "-f", "-",
+                    commands=f"unlink /win{i}/before\nln /slot{i} /win{i}/after\n")
+                stream.write(os.pread(fd, BLOCK, b*BLOCK))
+                os.pwrite(fd, old[i], b*BLOCK)
+        targets = ",".join(map(str, dirblocks))
+        print(run("debugfs", "-w", "-f", "-", commands=
+                  f"jo -c -v 3\njw -b {targets} {payload}\njc\n"))
+    assert journal[:6] == list(range(262144, 262150))
+    desc = os.pread(fd, BLOCK, journal[1]*BLOCK)
+    for i, offset in enumerate((12, 44, 60)):
+        lo, flags, hi = struct.unpack_from(">III", desc, offset)
+        assert hi << 32 | lo == dirblocks[i]
+        assert flags == (0, 2, 10)[i]
+    assert os.pread(fd, 12, journal[5]*BLOCK) == struct.pack(">III", 0xc03b3998, 2, 1)
+    assert os.pread(fd, 1, 1024+96)[0] & 4
 
 with open(sys.argv[1], "wb") as out:
     pos = 0

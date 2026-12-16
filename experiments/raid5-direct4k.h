@@ -35,6 +35,7 @@ static int overwrite_files(const char *dir)
 #include "raid5-dir4k.h"
 #include "raid5-alloc4k.h"
 #include "raid5-reuse4k.h"
+#include "raid5-replay4k.h"
 
 static int overwrite_array(int dirs)
 {
@@ -77,9 +78,11 @@ static int read_window_files(int windows)
 		char path[64];
 		snprintf(path, sizeof(path), DIR "/slot%d", i);
 		fd = open(path, O_RDONLY);
-		CHECK(fd >= 0 && verify(fd, 0, (windows >= 2 ? 0xa0 : 0x30)+i) == 0 && close(fd) == 0);
+		CHECK(fd >= 0 && verify(fd, 0, (windows >= 2 && windows < 8 ? 0xa0 : 0x30)+i) == 0 && close(fd) == 0);
 	}
-	if (windows >= 3) {
+	if (windows >= 8) {
+		CHECK(replay_names(windows == 9) == 0);
+	} else if (windows >= 3) {
 		CHECK(directory_links(DIR, 0) == 0);
 		puts("PASS: saved links and file contents after reassembly");
 		if (windows >= 4)
@@ -119,6 +122,8 @@ static int direct_array(int windows)
 	CHECK(fd >= 0 && unpack(fd, IMAGE) == 0 && fsync(fd) == 0);
 	for (int i = 0; i < 3; i++)
 		CHECK(verify(fd, ((off_t)i << 44) + (1LL << 29), 0x30+i) == 0);
+	if (windows >= 8)
+		CHECK(prepare_replay(fd, windows == 9) == 0);
 	CHECK(close(fd) == 0);
 	/* A writable device must still fail the geometry check, even for
 	 * a read-only mount. A successful mount here is a failed guard. */
@@ -132,7 +137,9 @@ static int direct_array(int windows)
 	puts("CONTROL: ext4 rejected 38 TiB on writable md0 with EFBIG");
 	if (!windows)
 		return 0;
-	if (windows >= 2)
+	if (windows >= 8)
+		CHECK(recover_array(windows == 9) == 0);
+	else if (windows >= 2)
 		CHECK(overwrite_array(windows - 2) == 0);
 	for (int pass = 0; pass < 2; pass++) {
 		int ro = 0;

@@ -7,7 +7,7 @@ profile=${1:-direct4k}
 case "$profile" in
     direct4k) fixture=raid5 ;;
     reclaim4k) fixture=alloc4k; build=output/lpae16/ro4k ;;
-    ro4k|write4k|dir4k|alloc4k|reuse4k) fixture=$profile; build=output/lpae16/ro4k ;;
+    ro4k|write4k|dir4k|alloc4k|reuse4k|replay4k) fixture=$profile; build=output/lpae16/ro4k ;;
     *) exit 2 ;;
 esac
 out=output/lpae16/boot-$profile
@@ -52,6 +52,8 @@ while true; do /bin/sh -i; done
 INIT
 if [[ $profile == reclaim4k ]]; then
     sed -i 's/Stock 4 KiB control/4 KiB controlled cluster reuse/;s/--direct4k/--reclaim4k/;s/control failed/reclaim failed/' "$root/init"
+elif [[ $profile == replay4k ]]; then
+    sed -i 's/Stock 4 KiB control/4 KiB journal replay/;s/control failed/journal test failed/;s|/bin/probe-raid5 --direct4k|/bin/probe-raid5 --nocommit4k \&\& /bin/probe-raid5 --replay4k|' "$root/init"
 elif [[ $profile == reuse4k ]]; then
     sed -i 's/Stock 4 KiB control/4 KiB ext4 reuse v2/;s/control failed/reuse test failed/;s|/bin/probe-raid5 --direct4k|echo "Default scan"\n        /bin/probe-raid5 --reuse4k \&\& echo "Linear scan" \&\& /bin/probe-raid5 --linear4k|' "$root/init"
 elif [[ $profile == alloc4k ]]; then

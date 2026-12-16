@@ -55,6 +55,7 @@ int main(int argc, char **argv) {
     if (*argv[2] == 'v') return directory_links(".", 0);
     if (*argv[2] == 'f') return overwrite_files(".");
     int fd = atoi(argv[1]);
+    if (*argv[2] == 'j') return prepare_replay(fd, argv[2][1] == '1');
     if (*argv[2] == 'w') return direct_patterns(fd, 1);
     if (*argv[2] == 'r') return direct_patterns(fd, 0);
     CHECK(unpack_from(fd, IMAGE, "ext4.pack") == 0);
@@ -280,5 +281,26 @@ int main(int argc, char **argv) {
         assert check_phase(5).returncode == 1
         print("ARM low-window placement, ownership swap and missing cluster tests passed")
         print("ARM reuse checks passed for free, reused and moved clusters and rejected stale state")
+    if profile == "replay4k":
+        init = (Path(work) / "init").read_text()
+        assert "--nocommit4k && /bin/probe-raid5 --replay4k" in init
+        assert os.pread(fd, 16, 1144).rstrip(b"\0") == b"ts5410-replay4k"
+        for commit in (False, True):
+            if commit:
+                os.ftruncate(fd, 0)
+                os.ftruncate(fd, 38 << 40)
+                run("u").check_returncode()
+            homes = [((i << 32)+196608)*4096 for i in range(3)]
+            before = [os.pread(fd, 4096, pos) for pos in homes]
+            after = [os.pread(fd, 4096, (262146+i)*4096) for i in range(3)]
+            assert all(a != b for a,b in zip(before, after))
+            run("j1" if commit else "j0").check_returncode()
+            target = f"/proc/self/fd/{fd}"
+            subprocess.run(["e2fsck", "-E", "journal_only", "-fy", target],
+                           pass_fds=(fd,), check=True)
+            assert not os.pread(fd, 1, 1120)[0] & 4
+            assert [os.pread(fd, 4096, pos) for pos in homes] == (after if commit else before)
+            subprocess.run(["e2fsck", "-fn", target], pass_fds=(fd,), check=True)
+            print(f"ARM fixture and independent replay verified for commit={commit}")
     subprocess.run(["e2fsck", "-fn", f"/proc/self/fd/{fd}"], pass_fds=(fd,), check=True)
     print("ARM unpack and three seed reads passed on the 38 TiB fixture")

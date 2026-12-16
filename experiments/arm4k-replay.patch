@@ -1,0 +1,65 @@
+--- a/fs/ext4/super.c
++++ b/fs/ext4/super.c
+@@ -4941,7 +4941,7 @@
+ 	ts5410_write_test = !strcmp(value, "1");
+ 	return 1;
+ }
+-__setup("ts5410_dir4k=", ts5410_write_setup);
++__setup("ts5410_replay4k=", ts5410_write_setup);
+ 
+ /* The RAM fixture has three known 4 KiB blocks at matching low indices. */
+ static int ts5410_ro_geometry(struct super_block *sb, struct ext4_super_block *es)
+@@ -4950,12 +4950,13 @@
+ 	int err = -EIO;
+ 
+ 	bool write_fixture = ts5410_write_test &&
+-		!memcmp(es->s_volume_name, "ts5410-dir4k", sizeof("ts5410-dir4k"));
++		!memcmp(es->s_volume_name, "ts5410-replay4k", sizeof("ts5410-replay4k"));
+ 
+ 	if (sb->s_blocksize != PAGE_SIZE || sb->s_bdev->bd_dev != MKDEV(9, 0) ||
+ 	    ext4_blocks_count(es) != (38ULL << 28) ||
+ 	    sb_bdev_nr_blocks(sb) != 10253906208ULL ||
+-	    ext4_has_feature_journal_needs_recovery(sb) || es->s_last_orphan)
++	    !!ext4_has_feature_journal_needs_recovery(sb) == !!sb_rdonly(sb) ||
++	    es->s_last_orphan)
+ 		return -EFBIG;
+ 
+ 	if (!write_fixture && (!ts5410_ro_test ||
+@@ -4971,7 +4972,7 @@
+ 		    le16_to_cpu(es->s_state) != EXT4_VALID_FS)
+ 			return -EFBIG;
+ 		ts5410_enable_dirs(sb->s_bdev);
+-		ext4_msg(sb, KERN_INFO, "TS5410: RAM directory checkpoint test");
++		ext4_msg(sb, KERN_INFO, "TS5410: RAM journal replay test");
+ 		return 0;
+ 	}
+ 	if (!test_opt(sb, NOLOAD) || !bdev_read_only(sb->s_bdev))
+@@ -4986,7 +4987,7 @@
+ 			goto out;
+ 	}
+ 	for (int i = 0; i < ARRAY_SIZE(heads); i++) {
+-		if (memchr_inv(heads[i]->b_data, (write_fixture ? 0xa0 : 0x30) + i, PAGE_SIZE))
++		if (memchr_inv(heads[i]->b_data, 0x30 + i, PAGE_SIZE))
+ 			goto out;
+ 	}
+ 	ext4_msg(sb, KERN_INFO, "TS5410: three independent buffer windows verified");
+--- a/fs/jbd2/recovery.c
++++ b/fs/jbd2/recovery.c
+@@ -569,6 +569,17 @@
+ 			BUFFER_TRACE(nbh, "marking uptodate");
+ 			++info->nr_replays;
+ 			unlock_buffer(nbh);
++			/* Private high mappings are outside sync_blockdev(). */
++			if (blocknr > U32_MAX && nbh->b_folio->mapping !=
++			    journal->j_fs_dev->bd_mapping) {
++				err = sync_dirty_buffer(nbh);
++				if (err) {
++					brelse(obh);
++					brelse(nbh);
++					return err;
++				}
++				pr_info("TS5410: replayed high block %llu\n", blocknr);
++			}
+ 			brelse(obh);
+ 			brelse(nbh);
+ 		}

@@ -179,3 +179,25 @@ The probe verifies the free bits after unlink and requires all three original
 clusters to hold new data after recreation. This uses the alloc4k kernel's
 goal-only allocation path. It tests controlled reuse separately from the
 default and linear allocator policies.
+
+### Synthetic journal replay
+
+Run `experiments/build-ro4k.sh replay4k`, install the three boot-replay4k
+files under /srv/tftp/ts5410-replay4k/ and use experiments/replay4k.uboot.
+Keep AHCI disabled. Each test uses fresh sparse tmpfs RAID5 members.
+
+The fixture contains three before links and a checksummed JBD2 transaction
+changing them to after. Its targets are 4 KiB directory blocks 196608,
+4295163904 and 8590131200. The log lives below 16 TiB. The generator verifies
+the full tag addresses and commit location. The --nocommit4k control zeros
+the commit block before mounting. The --replay4k case retains it. The
+experimental mount gate admits recovery on the matching writable fixture
+and requires a cleared recovery bit for the later read-only assemblies.
+High replay buffers use synchronous writes because the private mappings
+are outside the normal block device mapping.
+
+Both cases check names and data, cleanly unmount, stop MD, verify the
+recovery bit cleared and compare raw directory blocks and parity. Two
+read-only assemblies check the result without loading the journal.
+This models interruption before checkpointing for one transaction.
+It does not cover live power loss, revoke records or physical drives.

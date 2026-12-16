@@ -230,11 +230,26 @@ rate-limited capacity messages.
 
 The 16 KiB SATA kernel passed six transitions in all 128 PTE slots.
 The ARM comparison routine under qemu-arm accepted matching sparse
-14 TB files and rejected a mismatch in the last byte. Hardware disk
-discovery, read-only ioctls and direct I/O still need a board run.
+14 TB files and rejected a mismatch in the last byte. The following board run covered disk
+discovery, read-only ioctls and direct I/O.
 
 ```
 afb63c3fd5769500016c4bedc9ef0d344d24c196ec28fc54fe3ebc5c9307da42  zImage
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 b59971d5a7aa88c4015d567b6ea43dd16da2f666679f16528c5f13a9a2d490d8  sata-probe.uImage
 ```
+
+## TS5410DN physical SATA read results
+
+One boot of the SATA image above passed the 16 KiB memory probe and
+all 12 direct versus buffered 64 KiB comparisons. Each WDC WUH721414ALE6L4
+on ata1 through ata4 negotiated 6 Gbps and reported 14,000,519,643,136
+bytes (512-byte logical and 4096-byte physical sectors). The probe
+confirmed read-only mode on sda through sdd and compared byte offsets
+0, 7,000,259,821,568 and 14,000,519,577,600 on each.
+
+Each disk exposed only partition 3 (13,515,095,023 KiB). IRQ 31 recorded
+120 interrupts on controller 00:08.0. IRQ 32 recorded zero on 00:09.0
+with ata5 through ata8 down. Interrupt errors were zero and the supplied
+dmesg error filter returned no matches. MD was disabled. This run covered
+sampled physical reads only. RAID10 remained unassembled.

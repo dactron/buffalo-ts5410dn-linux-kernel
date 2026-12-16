@@ -578,3 +578,16 @@ Both fresh read-only assemblies reported the MD read-only superblock warning
 and verified the saved links, fresh files and seed contents. MD stopped after
 each pass. This run used controlled allocation goals and a clean checkpoint.
 Unrestricted placement, crash replay and physical storage remain untested.
+
+### TS5410DN alloc4k repeat run
+
+The stop-on-failure loop reached iteration 10 and passed both reassemblies.
+All three inode and extent addresses matched the boot run. Raw bitmap, extent,
+directory, data and RAID5 parity checks passed. The supplied mdstat excerpt
+showed no active arrays. Memory was 35 MiB used and 3764 MiB available with
+no swap. The supplied kernel error filter returned no matches.
+
+Repeated runs used inode_goal and goal-only cluster placement. For the next
+RAM test, remove the forced data goal, measure actual extents and check the
+allocation bitmaps after unlink and recreation. Report reuse only if the
+same physical cluster is observed free and subsequently allocated again.

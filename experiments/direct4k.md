@@ -23,8 +23,19 @@ sudo install -D -m644 -t /srv/tftp/ts5410-direct4k output/lpae16/boot-direct4k/*
 cat experiments/direct4k.uboot
 ```
 
-Wait for any real resync to complete and shut Debian down cleanly
-before booting the control. Use the supplied U-Boot commands, including
+For the unmounted test RAID10 on the NFS-booted NAS, an ongoing
+resync can be interrupted. Verify md0 has no mounts or holders and
+sync_action is resync before running these commands as root.
+
+```sh
+sync && echo frozen > /sys/block/md0/md/sync_action
+cat /proc/mdstat
+mdadm --stop /dev/md0 && systemctl reboot
+```
+
+If stopping fails, check for users of the array and avoid a forced
+reset. Resync may restart when the array is assembled again. Interrupt
+autoboot at U-Boot. Use the supplied U-Boot commands, including
 the AHCI initcall blacklist. The initramfs runs without NFS or mdadm
 and skips the probe if sda or md0 is already present. Only run this
 probe in the dedicated test initramfs.

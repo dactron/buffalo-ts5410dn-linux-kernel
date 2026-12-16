@@ -98,12 +98,19 @@ int main(void)
 	int file = mkstemp(path);
 	CHECK(file >= 0 && unlink(path) == 0);
 	CHECK(unpack(file) == 0);
-	/* Keep the autoclearing loop open, nonexclusive so ext4 can mount it. */
-	int dev = open(DEV, O_RDWR);
-	CHECK(dev >= 0);
+	/* LOOP_CONFIGURE needs a writer to create a writable mapping. */
+	int setup = open(DEV, O_RDWR);
+	CHECK(setup >= 0);
 	struct loop_config cfg = { .fd = file, .info.lo_flags = LO_FLAGS_AUTOCLEAR };
-	CHECK(ioctl(dev, LOOP_CONFIGURE, &cfg) == 0);
+	CHECK(ioctl(setup, LOOP_CONFIGURE, &cfg) == 0);
+	/* Pin AUTOCLEAR across both mounts without blocking the filesystem's
+	 * BLK_OPEN_RESTRICT_WRITES claim. Never drop the last open handle here.
+	 */
+	int dev = open(DEV, O_RDONLY);
+	CHECK(dev >= 0);
+	CHECK(close(setup) == 0);
 	CHECK(ioctl(dev, BLKGETSIZE64, &bytes) == 0 && bytes == SIZE);
+	puts("ext4 v2: 40 TiB loop ready, setup writer closed");
 	const unsigned long flags = MS_NODEV | MS_NOSUID | MS_NOEXEC;
 	CHECK(mount(DEV, DIR, "ext4", flags, "noinit_itable") == 0);
 	puts("Mounted 40 TiB ext4");

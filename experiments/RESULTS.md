@@ -2,7 +2,7 @@
 
 Recorded from the operator's serial logs, 16 December 2026 UTC. Linux
 7.4.0-rc6+, ARMv7 LPAE, four CPUs online, 4 GiB RAM, 262144 Linux pages.
-Both builds reported AT_PAGESZ 16384.
+All tested builds reported AT_PAGESZ 16384.
 
 | Test | Result |
 | --- | --- |
@@ -29,4 +29,23 @@ Loop probe with reset-nas
 0a261fc7bf59abfce99852dc69332022ffb1a284ba19af651fd590a260288fde  zImage
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 910015441e76719b2321fb6b9b52c85ec9d5c54b18876597082ba127ca57e3d9  loop-probe.uImage
+```
+
+## 40 TiB ext4, first hardware boot
+
+The memory check passed. The loop mapping reached 85899345920 sectors.
+The first read-write mount failed at probe-ext4.c line 108 with EBUSY
+(errno 16) and “Can't open blockdev”. No ext4 writes or remount checks
+ran. The probe held a writable loop descriptor while the filesystem
+requested restricted writes. CONFIG_BLK_DEV_WRITE_MOUNTED was disabled.
+
+The v2 ramdisk opens a read-only handle before closing the setup writer
+to keep the autoclearing loop attached. Hardware confirmation is pending.
+
+```
+329b57ab877c2ac86f3c951323dec1e939a7bacc5cd608c3ae919f6b1ec21690  zImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+061e2917e084e46ef9c99f57f75e1c318278526d52769daf571851b9a42d2169  ext4-probe.uImage
+v2 replacement ramdisk
+ea3cdabe0d52a71a45669e173152c443a9bd22e178097d0cb2a4360353b84a30  ext4-probe.uImage
 ```

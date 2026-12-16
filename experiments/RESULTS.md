@@ -467,3 +467,21 @@ b31431f6d7881070a5eb0905b0b35c7771016b7051c7fed1a9c6a4e0cc57081e  zImage
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 826ddac89cafae976d0e4702b03907e626e2cdad9ebf5e604cb924324e09270a  ro4k.uImage
 ```
+
+## TS5410DN 4 KiB read-only window prototype (hardware)
+
+The ro4k boot probe passed on four sparse RAM-backed RAID5 members
+(41,999,999,827,968 bytes). Direct I/O, member positions and parity
+passed across 16 and 32 TiB. The read-only mount attempt on writable
+md0 returned EFBIG as required.
+
+On each of two read-only MD assemblies, the kernel verified three
+independent buffer windows. The 38 TiB ext4 fixture mounted with
+journal replay disabled. All three seed files matched at physical
+filesystem offsets of 512 MiB, 16 TiB + 512 MiB and 32 TiB + 512 MiB.
+Both unmounts completed and MD reported md0 stopped. MD logged that
+it could not update a read-only array superblock on both assemblies.
+
+This demonstrates read-only access to the marked image. It does not
+test writable ext4, persistence, general metadata placement or high
+file offsets within a single file.

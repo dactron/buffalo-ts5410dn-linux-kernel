@@ -135,3 +135,26 @@ Replacement ramdisk (2040605 bytes)
 ```
 ceb673686891702dd9b64db5515f1846d7fd3a606f7a6309292311cb683efc34  raid5-probe.uImage
 ```
+
+## Degraded RAID5 first boot and retry
+
+Both attempts mounted the healthy array, verified the three offsets,
+remounted ext4 read-only and logged md0 stopped. Both then failed the
+probe's post-stop sysfs disappearance check at line 104 with errno 38.
+The retry loop stopped on iteration 1. No degraded assembly ran.
+Afterward mdstat showed no active array, /mnt was unmounted and the
+operator's kernel error filter returned no matches.
+
+The old check ignored usleep errors and could report stale errno.
+The ARM kernel includes sys_access but omits legacy 32-bit time calls.
+The log does not isolate which call set errno. Version 2 relies on
+md_alloc flushing pending deletion work before reassembly and reads
+each remaining member's sysfs slot. It requires ENOENT for the omitted
+slot. The four synthetic reconstruction tests, corruption checks and
+packed filesystem checks passed again. Hardware verification is pending.
+
+Replacement ramdisk (2040240 bytes)
+
+```
+bfdbb228bfee669d7a52356276c0c917700efee4036c165ea54b577f335d0ca2  raid5-probe.uImage
+```

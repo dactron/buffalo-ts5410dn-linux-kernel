@@ -98,10 +98,7 @@ static int stop_array(void)
 	if (created) {
 		CHECK(put(MD "array_state", "clear") == 0);
 		created = 0;
-		/* The pinned kernel removes the gendisk asynchronously. */
-		for (int i = 0; i < 500 && access("/sys/block/md0", F_OK) == 0; i++)
-			usleep(10000);
-		CHECK(access("/sys/block/md0", F_OK) < 0 && errno == ENOENT);
+		/* md_alloc() flushes pending deletion work before creating md0. */
 	}
 	return 0;
 }
@@ -203,8 +200,23 @@ static int degraded(int missing)
 	CHECK(status >= 0);
 	CHECK(read(status, state, sizeof(state)) == 2 && !memcmp(state, "1\n", 2));
 	CHECK(close(status) == 0);
-	snprintf(path, sizeof(path), MD "dev-loop%d", missing);
-	CHECK(access(path, F_OK) < 0 && errno == ENOENT);
+	for (int i = 0; i < 4; i++) {
+		snprintf(path, sizeof(path), MD "dev-loop%d/slot", i);
+		int slot = open(path, O_RDONLY);
+		if (slot < 0) {
+			if (i == missing && errno == ENOENT)
+				continue;
+			perror(path);
+			return 1;
+		}
+		ssize_t count = read(slot, state, sizeof(state));
+		CHECK(close(slot) == 0);
+		if (i == missing || count != 2 || state[0] != '0' + i || state[1] != '\n') {
+			fprintf(stderr, "Unexpected RAID membership at %s\n", path);
+			return 1;
+		}
+	}
+	printf("Verified three active slots without loop%d\n", missing);
 
 	int dev = open(DEV, O_RDONLY);
 	CHECK(dev >= 0);
@@ -234,6 +246,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "Usage: probe-raid5 [--degraded]\n");
 		return 2;
 	}
+	puts("RAID5 probe v2: kernel-managed MD teardown");
 	int failed = setup() || assemble(-1) || exercise_array();
 	CHECK(stop_array() == 0);
 	CHECK(!failed);

@@ -1,0 +1,8 @@
+#!/bin/sh
+# TS5410DN RAM-only diagnostic environment. The last write triggers reset.
+set -e
+[ -c /dev/mem ] || { echo "/dev/mem unavailable" >&2; exit 1; }
+/bin/busybox sync
+/bin/busybox devmem 0xfd88cc00 32 0x1ACCE551
+/bin/busybox devmem 0xfd88c000 32 1
+/bin/busybox devmem 0xfd88c008 32 3

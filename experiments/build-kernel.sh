@@ -4,7 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$PWD/output/lpae16
 src=$work/linux
-obj=$work/probe
+profile=${1:-probe}
+case "$profile" in
+    probe) dest=$work/boot; image=output/page-probe.uImage ;;
+    loop) dest=$work/boot-loop; image=output/loop-probe.uImage ;;
+    *) echo "Use probe or loop" >&2; exit 1 ;;
+esac
+obj=$work/$profile
 commit=$(cat kernel/commit.txt)
 patch=$PWD/experiments/arm-lpae-16k.patch
 mkdir -p "$work"
@@ -24,20 +30,28 @@ fi
 [[ $(git -C "$src" rev-parse HEAD) == "$commit" ]]
 git -C "$src" apply --reverse --check "$patch"
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
-make -C "$src" O="$obj" KCONFIG_ALLCONFIG="$PWD/experiments/probe.config" allnoconfig
+config=$PWD/experiments/probe.config
+if [[ $profile == loop ]]; then
+    cat "$config" experiments/loop.config > "$work/loop.config"
+    config=$work/loop.config
+fi
+make -C "$src" O="$obj" KCONFIG_ALLCONFIG="$config" allnoconfig
 while read -r setting; do
     grep -Fxq "$setting" "$obj/.config" || { echo "Missing $setting" >&2; exit 1; }
-done < experiments/probe.config
+done < "$config"
 grep -qx 'CONFIG_PAGE_SHIFT=14' "$obj/.config"
-if grep -Eq '^CONFIG_(BLOCK|NET|KUSER_HELPERS|THUMB2_KERNEL)=y' "$obj/.config"; then
+if [[ $profile == probe ]] && grep -qx CONFIG_BLOCK=y "$obj/.config"; then
+    echo "Unexpected block support" >&2
+    exit 1
+fi
+if grep -Eq '^CONFIG_(ATA|SCSI|MD|BLK_DEV_NVME|NET|KUSER_HELPERS|THUMB2_KERNEL)=y' "$obj/.config"; then
     echo "Unexpected probe configuration" >&2
     exit 1
 fi
 make -C "$src" O="$obj" -j"$(nproc)" zImage amazon/alpine-ts5410dn.dtb
-./experiments/test-pte.sh
-dest=$work/boot
+./experiments/test-pte.sh "$obj"
 mkdir -p "$dest"
 cp "$obj/arch/arm/boot/zImage" "$obj/arch/arm/boot/dts/amazon/alpine-ts5410dn.dtb" \
-    output/page-probe.uImage "$dest/"
-(cd "$dest" && sha256sum zImage alpine-ts5410dn.dtb page-probe.uImage > SHA256SUMS)
+    "$image" "$dest/"
+(cd "$dest" && sha256sum zImage alpine-ts5410dn.dtb "${image##*/}" > SHA256SUMS)
 echo "Diagnostic boot files in $dest"

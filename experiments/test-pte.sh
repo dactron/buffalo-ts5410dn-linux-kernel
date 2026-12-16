@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-obj=output/lpae16/probe/arch/arm/mm/proc-v7.o
+obj=${1:-output/lpae16/probe}/arch/arm/mm/proc-v7.o
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cross=arm-linux-gnueabihf-

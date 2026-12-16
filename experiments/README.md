@@ -1,5 +1,6 @@
 # ARM32 storage beyond 16 TiB
 
+See [hardware results](RESULTS.md) for completed tests and build hashes.
 The first target is 16 KiB kernel pages for a nominal 64 TiB address
 range. ARM32 has 32 bits of page index. The pinned kernel uses
 `ULONG_MAX << PAGE_SHIFT` with a cast to loff_t in include/linux/fs.h,
@@ -108,3 +109,52 @@ A scan of the local Trixie armhf NFS root under /usr/{bin,sbin,lib}
 flagged 24 of 967 ARM files, including grep and libacl.so.1.1.2302.
 libsystemd-shared requires libacl.so.1. Resolve the flagged mappings
 before relying on NFS boot. Keep the existing root intact during tests.
+
+## 40 TiB loop device test
+
+The TS5410DN booted the memory probe with all four CPUs online and
+AT_PAGESZ 16384. The 100-run loop completed without a reported failure.
+This verifies the tested memory operations only.
+
+For the next test, build the separate loop profile. It enables the Linux
+block layer and loop driver and leaves SATA, SCSI, MD and networking off.
+
+```bash
+./experiments/build-probe.sh "$HOME/src/ts5410-repro/vendor/busybox/busybox-static-armhf.deb" loop
+./experiments/build-kernel.sh loop
+(cd output/lpae16/boot-loop && sha256sum -c SHA256SUMS)
+```
+
+Copy the three boot files in `output/lpae16/boot-loop/` to a separate
+`ts5410-loop/` directory on the TFTP server. With the same U-Boot
+network settings as the memory test, run each transfer and verify success
+before booting.
+
+```text
+tftpboot 0x08000000 ts5410-loop/zImage
+tftpboot 0x07000000 ts5410-loop/alpine-ts5410dn.dtb
+tftpboot 0x10000000 ts5410-loop/loop-probe.uImage
+setenv initrd_high 0xffffffff
+setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=/init
+bootz 0x08000000 0x10000000 0x07000000
+```
+
+The ramdisk mounts a 32 MiB tmpfs and creates an unlinked sparse file
+with a 40 TiB logical size. The test claims loop0 exclusively, checks
+capacity and writes 11 pages with distinct patterns including the low
+offsets that a 16 TiB wrap would hit. After flushing and invalidating the
+block cache it verifies every byte via both the file and the device.
+Closing the descriptors releases the loop mapping and file.
+
+Look for `PASS: 40 TiB RAM loop, distinct data across 16 and 32 TiB`.
+Save the serial log on failure. Repeat with `/bin/probe-loop` in the
+diagnostic shell. This test cannot establish SATA DMA correctness,
+filesystem behavior, RAID integrity or persistence across power cycles.
+
+### Restart from the loop probe
+
+At the diagnostic shell, run `reset-nas` to sync and trigger an immediate
+SP805 watchdog reset using the TS5410DN register sequence. This skips
+normal shutdown. Use it only in the RAM-only loop test. The loop kernel
+enables /dev/mem for this purpose, so restrict physical console access.
+The original memory-only probe lacks /dev/mem and cannot use this helper.

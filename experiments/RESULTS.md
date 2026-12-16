@@ -179,3 +179,15 @@ In the pinned drivers/md/md.c, md_update_sb logs and returns before
 writing when MD is read-only. This RAM-only probe uses no persistent MD
 metadata. It does not test live drive failure, degraded writes, replacement
 or rebuild, physical disks or power-loss recovery.
+
+### Five repeat runs on the same boot
+
+All five additional healthy baselines, 20 degraded assemblies and five
+final parity checks passed. Including the automatic run, v2 completed
+six cycles and 24 degraded read-only assemblies, six per omitted slot.
+Each cycle used fresh RAM-backed members.
+
+After run five, /proc/mdstat listed no active arrays or unused devices.
+MemAvailable was 3943680 kB and Dirty and Writeback were both zero.
+The supplied dmesg filter returned no matches. The serial log still showed
+the read-only MD and legacy deletion messages described above.

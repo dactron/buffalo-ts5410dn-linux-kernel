@@ -509,3 +509,19 @@ pending on the TS5410DN.
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 2d15abe43fa5f98c34fbda38406074ba44df9b4b27d4a58a1549c4a1f8f72f87  write4k.uImage
 ```
+
+## TS5410DN write4k boot (hardware)
+
+One automatic run passed on the 4 KiB kernel with four sparse RAM-backed
+RAID5 members. MD reported 41,999,999,827,968 bytes. The direct I/O and
+parity checks passed. The initial read-only noload mount on writable md0
+returned EFBIG as intended. The marked 38 TiB image then mounted read-write
+in ordered mode. All three existing 4 KiB extents were overwritten and
+fsynced at filesystem offsets 512 MiB, 16 TiB + 512 MiB and 32 TiB + 512 MiB.
+After unmount and MD stop, raw member data and XOR parity matched.
+
+Both read-only MD reassemblies passed the kernel buffer-window checks and
+file comparisons. MD logged its read-only superblock update message on each
+assembly and stopped after both passes. The journal and inode blocks stayed
+below 16 TiB. New allocations, high metadata writeback, crash recovery and
+physical persistence remain untested by this probe.

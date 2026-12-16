@@ -151,10 +151,31 @@ The log does not isolate which call set errno. Version 2 relies on
 md_alloc flushing pending deletion work before reassembly and reads
 each remaining member's sysfs slot. It requires ENOENT for the omitted
 slot. The four synthetic reconstruction tests, corruption checks and
-packed filesystem checks passed again. Hardware verification is pending.
+packed filesystem checks passed again.
 
 Replacement ramdisk (2040240 bytes)
 
 ```
 bfdbb228bfee669d7a52356276c0c917700efee4036c165ea54b577f335d0ca2  raid5-probe.uImage
 ```
+
+## Degraded RAID5 v2 hardware pass
+
+One TS5410DN boot passed the healthy baseline followed by four clean
+read-only assemblies. Each omitted a different loop device (0 through 3).
+MD reported three of four members active each time. The probe checked
+the remaining slots, read-only status and full 41999999827968-byte capacity.
+
+All four assemblies passed the ext4 file reads with journal replay disabled,
+raw reads across 16 and 32 TiB and reconstruction checks in the final four
+stripes. MD stopped after each pass. The independent final parity check passed.
+
+```text
+PASS: all four degraded RAID5 positions and final parity
+```
+
+Each degraded assembly logged a read-only superblock update warning.
+In the pinned drivers/md/md.c, md_update_sb logs and returns before
+writing when MD is read-only. This RAM-only probe uses no persistent MD
+metadata. It does not test live drive failure, degraded writes, replacement
+or rebuild, physical disks or power-loss recovery.

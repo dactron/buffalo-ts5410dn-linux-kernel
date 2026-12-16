@@ -39,12 +39,12 @@ static int overwrite_files(const char *dir)
 static int overwrite_array(int dirs)
 {
 	CHECK(mount(DEV, DIR, "ext4", MS_NODEV | MS_NOSUID | MS_NOEXEC,
-		    "noinit_itable,data=ordered") == 0);
+		    reuse_options(dirs == 4)) == 0);
 	mounted = 1;
 	CHECK(overwrite_files(DIR) == 0);
 	if (dirs)
 		CHECK(directory_links(DIR, 1) == 0);
-	if (dirs == 3)
+	if (dirs >= 3)
 		CHECK(put("/sys/fs/ext4/md0/mb_group_prealloc", "1\n") == 0);
 	if (dirs >= 2)
 		CHECK(allocation_files(1, 0xc0) == 0);
@@ -60,8 +60,8 @@ static int overwrite_array(int dirs)
 	}
 	if (dirs == 2)
 		CHECK(check_allocations() == 0);
-	if (dirs == 3)
-		CHECK(reuse_files() == 0);
+	if (dirs >= 3)
+		CHECK(reuse_files(dirs == 4) == 0);
 	puts("PASS: ext4 overwrites, raw member data and parity after MD stop");
 	return 0;
 }
@@ -83,7 +83,7 @@ static int read_window_files(int windows)
 		CHECK(directory_links(DIR, 0) == 0);
 		puts("PASS: saved links and file contents after reassembly");
 		if (windows >= 4)
-			CHECK(allocation_files(0, windows == 5 ? 0xd0 : 0xc0) == 0);
+			CHECK(allocation_files(0, windows >= 5 ? 0xd0 : 0xc0) == 0);
 	}
 	CHECK(umount(DIR) == 0);
 	mounted = 0;

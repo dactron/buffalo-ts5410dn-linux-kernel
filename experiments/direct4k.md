@@ -151,17 +151,16 @@ Arbitrary placement, journal replay and physical disks remain outside this test.
 Build with `experiments/build-ro4k.sh reuse4k`. Install the three files from
 `output/lpae16/boot-reuse4k/` under `/srv/tftp/ts5410-reuse4k/` and boot
 with `experiments/reuse4k.uboot`. Keep the AHCI blacklist intact.
-The automatic probe can be repeated with `/bin/probe-raid5 --reuse4k`.
+Version 2 runs `/bin/probe-raid5 --reuse4k` then, on success,
+`/bin/probe-raid5 --linear4k` on a fresh fixture with mb_optimize_scan=0.
 
-This profile leaves mballoc unchanged. It retains inode_goal and limits
-mb_group_prealloc to one cluster so small writes avoid sharing a larger
-preallocation. Each window must yield one aligned 4 KiB extent in the selected
-16-group flex group. The raw checker derives its cluster bit from the extent.
-Placement outside this fixture range fails the test.
+Both runs keep inode_goal and mb_group_prealloc=1. The raw checker reads
+each data group's bitmap address from its primary group descriptor. Each
+file needs one aligned 4 KiB extent. The data mask uses bits 0, 1 and 2 for
+the windows starting at 0, 16 and 32 TiB. Only 0x7 covers all three.
 
-The probe stops MD after creation, unlink and recreation. It checks inode
-and cluster bits and member parity at each checkpoint. The replacement uses
-a different data pattern. If it moves, the old cluster must remain free.
-The same-cluster count reports actual reuse separately from integrity.
-A count of zero leaves same-cluster reuse untested. Two read-only assemblies
-verify all three replacement files. This is a clean-unmount RAM test.
+MD stops after creation, unlink and recreation. The checker verifies inode
+and cluster bits and member parity. Replacement files use new patterns.
+An old cluster can move to another file. Unclaimed old clusters must be free.
+The same-cluster count measures reuse by the same file path. Two read-only
+assemblies verify the replacement files. This is a clean-unmount RAM test.

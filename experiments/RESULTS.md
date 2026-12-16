@@ -605,3 +605,16 @@ tests passed. The NAS run and real allocator reuse count are pending.
 9e93b79431b8769e5c64ec1cfaf69d9b5cebf8481a84df3c866a43472f4fd9c5  reuse4k.uImage
 305c1a9eeef8d81608e9595d65f47f4079fbb6950372e7af21c06fbd26727619  zImage
 ```
+
+### reuse4k first boot and v2 correction
+
+The first boot reached raw directory verification. win0 started at 8912896
+and win1 at 8912912. The checker assumed data stayed in the inode flex group
+and stopped before verifying win1 data or parity. Deletion was never reached.
+The log cannot establish why ext4 chose the second address.
+
+The v2 ARM checker passed synthetic adjacent low-window placements, cross-file
+reuse and three-window placements, and rejected a missing cluster bit. The
+alloc4k and RAID5 regression tests passed. Kernel and DTB hashes are unchanged.
+Hardware runs with default and linear scanning are pending.
+409db2b289afc36bd89027c53e0483fd68cabc30627fa90a461931b222e38e39  output/lpae16/boot-reuse4k/reuse4k.uImage

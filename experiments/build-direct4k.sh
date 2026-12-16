@@ -50,7 +50,7 @@ echo "Use reset-nas to restart"
 while true; do /bin/sh -i; done
 INIT
 if [[ $profile == reuse4k ]]; then
-    sed -i "s/Stock 4 KiB control/4 KiB ext4 reuse test/;s/--direct4k/--reuse4k/;s/control failed/reuse test failed/" "$root/init"
+    sed -i 's/Stock 4 KiB control/4 KiB ext4 reuse v2/;s/control failed/reuse test failed/;s|/bin/probe-raid5 --direct4k|echo "Default scan"\n        /bin/probe-raid5 --reuse4k \&\& echo "Linear scan" \&\& /bin/probe-raid5 --linear4k|' "$root/init"
 elif [[ $profile == alloc4k ]]; then
     sed -i "s/Stock 4 KiB control/4 KiB ext4 allocation test/;s/--direct4k/--alloc4k/;s/control failed/allocation test failed/" "$root/init"
 elif [[ $profile == dir4k ]]; then

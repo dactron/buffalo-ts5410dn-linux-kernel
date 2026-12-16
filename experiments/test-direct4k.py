@@ -24,12 +24,18 @@ int main(int argc, char **argv) {
             for (int i = 0; i < 3; i++)
                 first[i] = ((uint64_t)i << 32) + 8912896;
             int phase = atoi(argv[5]);
+            int packed = phase >= 3;
+            if (packed) {
+                phase -= 3;
+                for (int i = 0; i < 3; i++)
+                    first[i] = 8912896 + 16*i;
+            }
             CHECK(reuse_members(phase, first, &same) == 0);
             if (phase == FIRST)
                 for (int i = 0; i < 3; i++)
-                    CHECK(first[i] == ((uint64_t)i << 32) + 8912896);
+                    CHECK(first[i] == (packed ? 8912896ULL + 16*i : ((uint64_t)i << 32) + 8912896));
             if (phase == REPLACED)
-                CHECK(same == 2);
+                CHECK(same == (packed ? 1 : 2));
             return 0;
         }
         if (argc == 6) return check_allocations();
@@ -186,6 +192,14 @@ int main(int argc, char **argv) {
             return subprocess.run(["qemu-arm", exe, *map(str, members), str(phase)],
                                   pass_fds=members, capture_output=True)
 
+        assert "--linear4k" in (Path(work) / "init").read_text()
+        for i in range(3):
+            group = 17 + 8192*i
+            gdt = 1 + group//64
+            desc = bytearray(os.pread(fd, 4096, gdt*4096))
+            desc[64*(group%64)+18] &= ~2
+            stripe(gdt, desc)
+
         def populate(phase):
             for i in range(3):
                 base = (i << 32) + 8388608
@@ -211,6 +225,23 @@ int main(int argc, char **argv) {
         populate(2)
         stripe(base+524448, bytes([0xc2])*4096)
         assert check_phase(2).returncode == 1
+        # Reproduce the observed low-window pair, then swap their ownership.
+        for phase in range(3):
+            stripe(8388609, bytes([0 if phase == 1 else 7, 0]))
+            for i in range(3):
+                table = (i << 32) + 8388640
+                block = 8912896 + 16*([1, 0, 2][i] if phase == 2 else i)
+                stripe(table-16, bytes([int(phase != 1)]))
+                struct.pack_into("<HI", inode, 58, 0, block)
+                stripe(table, inode)
+                stripe(block, bytes([(0xd0 if phase == 2 else 0xc0)+i])*4096)
+            result = check_phase(phase+3)
+            result.check_returncode()
+            if phase != 1:
+                assert b"Data window mask 0x1 " in result.stdout
+        stripe(8388609, bytes([5]))
+        assert check_phase(5).returncode == 1
+        print("ARM low-window placement, ownership swap and missing cluster tests passed")
         print("ARM reuse checks passed for free, reused and moved clusters and rejected stale state")
     subprocess.run(["e2fsck", "-fn", f"/proc/self/fd/{fd}"], pass_fds=(fd,), check=True)
     print("ARM unpack and three seed reads passed on the 38 TiB fixture")

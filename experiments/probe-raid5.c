@@ -296,10 +296,12 @@ int main(int argc, char **argv)
 		return direct4k(4);
 	if (argc == 2 && !strcmp(argv[1], "--reuse4k"))
 		return direct4k(5);
+	if (argc == 2 && !strcmp(argv[1], "--linear4k"))
+		return direct4k(6);
 	if (argc == 2 && !strcmp(argv[1], "--parallel"))
 		return parallel_test();
 	if (argc > 2 || (argc == 2 && strcmp(argv[1], "--degraded"))) {
-		fprintf(stderr, "Usage: probe-raid5 [--degraded|--parallel|--direct4k|--ro4k|--write4k|--dir4k|--alloc4k|--reuse4k]\n");
+		fprintf(stderr, "Usage: probe-raid5 [--degraded|--parallel|--direct4k|--ro4k|--write4k|--dir4k|--alloc4k|--reuse4k|--linear4k]\n");
 		return 2;
 	}
 	puts("RAID5 probe v2: kernel-managed MD teardown");

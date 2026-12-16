@@ -1,27 +1,39 @@
-/* One flex group per window. Fixture descriptors place all 16 block
- * bitmaps first, then 16 inode bitmaps and 16 single-block inode tables. */
-static int cluster_state(uint64_t base, uint64_t block, int allocated)
+/* The inode goal does not constrain the data group. Resolve its bitmap
+ * using the 64-byte group descriptor in the fixture's primary GDT. */
+static int cluster_state(uint64_t block, int allocated)
 {
-	CHECK(block >= base + 48 && block < base + (16ULL << 19));
-	CHECK(!(block & 15));
-	unsigned group = (block - base) >> 19;
+	CHECK(block && block < (IMAGE >> 12) && !(block & 15));
+	unsigned group = block >> 19;
 	unsigned bit = (block & 524287) >> 4;
-	CHECK(allocation_block(base + group) == 0);
+	unsigned offset = (group % 64) * 64;
+	CHECK(allocation_block(1 + group / 64) == 0);
+	uint64_t bitmap = get32(offset) | (get32(offset + 32) << 32);
+	CHECK(bitmap && bitmap < (IMAGE >> 12));
+	CHECK(!(get16(offset + 18) & 2)); /* EXT4_BG_BLOCK_UNINIT */
+	CHECK(allocation_block(bitmap) == 0);
 	CHECK(!!(buf[bit / 8] & (1U << (bit % 8))) == allocated);
 	return 0;
+}
+
+static const char *reuse_options(int linear)
+{
+	return linear ? "noinit_itable,data=ordered,mb_optimize_scan=0" :
+			"noinit_itable,data=ordered";
 }
 
 enum reuse_phase { FIRST, RELEASED, REPLACED };
 
 static int reuse_members(enum reuse_phase phase, uint64_t first[3], int *same)
 {
+	uint64_t current[3] = {0};
+	unsigned mask = 0;
 	*same = 0;
 	for (int i = 0; i < 3; i++) {
 		uint64_t base = ((uint64_t)i << 32) + 8388608;
 		CHECK(allocation_block(base + 16) == 0);
 		CHECK(!!(buf[0] & 1) == (phase != RELEASED));
 		if (phase == RELEASED) {
-			CHECK(cluster_state(base, first[i], 0) == 0);
+			CHECK(cluster_state(first[i], 0) == 0);
 			continue;
 		}
 		CHECK(allocation_block(base + 32) == 0);
@@ -31,19 +43,32 @@ static int reuse_members(enum reuse_phase phase, uint64_t first[3], int *same)
 		uint64_t block = ((uint64_t)get16(58) << 32) | get32(60);
 		printf("win%d %s block %llu\n", i, phase == FIRST ? "first" : "replacement",
 		       (unsigned long long)block);
-		CHECK(cluster_state(base, block, 1) == 0);
+		CHECK(cluster_state(block, 1) == 0);
 		CHECK(check_stripe(block * 4096, (phase == FIRST ? 0xc0 : 0xd0)+i) == 0);
+		for (int j = 0; j < i; j++)
+			CHECK(current[j] != block);
+		current[i] = block;
+		mask |= 1U << (block >> 32);
 		if (phase == FIRST)
 			first[i] = block;
 		else if (block == first[i])
 			(*same)++;
-		else
-			CHECK(cluster_state(base, first[i], 0) == 0);
+	}
+	if (phase != RELEASED)
+		printf("Data window mask 0x%x (0x7 covers all three)\n", mask);
+	if (phase == REPLACED) {
+		for (int i = 0; i < 3; i++) {
+			int taken = 0;
+			for (int j = 0; j < 3; j++)
+				taken |= first[i] == current[j];
+			if (!taken)
+				CHECK(cluster_state(first[i], 0) == 0);
+		}
 	}
 	return 0;
 }
 
-static int reuse_files(void)
+static int reuse_files(int linear)
 {
 	uint64_t first[3] = {0};
 	int same;
@@ -51,7 +76,7 @@ static int reuse_files(void)
 	for (int phase = RELEASED; phase <= REPLACED; phase++) {
 		CHECK(assemble(-1) == 0);
 		CHECK(mount(DEV, DIR, "ext4", MS_NODEV | MS_NOSUID | MS_NOEXEC,
-			    "noinit_itable,data=ordered") == 0);
+			    reuse_options(linear)) == 0);
 		mounted = 1;
 		if (phase == RELEASED)
 			CHECK(allocation_files(0, 0xc0) == 0);
@@ -72,7 +97,7 @@ static int reuse_files(void)
 		if (phase == RELEASED)
 			puts("PASS: three inodes and clusters freed after unlink");
 	}
-	printf("Observed same-cluster reuse in %d/3 windows\n", same);
+	printf("Observed same-cluster reuse for %d/3 files\n", same);
 	puts("PASS: allocator-selected extents, replacement data, bitmaps and parity");
 	return 0;
 }

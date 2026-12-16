@@ -158,3 +158,46 @@ SP805 watchdog reset using the TS5410DN register sequence. This skips
 normal shutdown. Use it only in the RAM-only loop test. The loop kernel
 enables /dev/mem for this purpose, so restrict physical console access.
 The original memory-only probe lacks /dev/mem and cannot use this helper.
+
+## 40 TiB ext4 test
+
+Build on a Linux host with Python 3 and e2fsprogs (tested with 1.47.2),
+in addition to the probe dependencies above. The host needs a tmpfs
+implementation capable of a 40 TiB sparse memfd. Only allocated blocks
+consume RAM. The image generator operates on an anonymous memory file.
+
+```bash
+./experiments/build-probe.sh "$HOME/src/ts5410-repro/vendor/busybox/busybox-static-armhf.deb" ext4
+./experiments/build-kernel.sh ext4
+(cd output/lpae16/boot-ext4 && sha256sum -c SHA256SUMS)
+```
+
+The journaled filesystem uses 4 KiB blocks, 64-bit addressing and 64 KiB
+bigalloc clusters to keep the metadata small. A 4 KiB ext4 block limits
+the size of one extent-based file to just under 16 TiB (see ext4_max_size
+in fs/ext4/super.c). Three separate files start 512 MiB above 0, 16 and
+32 TiB on the device. The image generator places the extents with debugfs,
+reconciles allocation metadata with e2fsck and requires a clean second pass.
+
+Copy all three files from `output/lpae16/boot-ext4/` into the TFTP
+directory below. With networking set as in the previous tests, check
+each transfer before booting. Keep the normal boot environment unchanged.
+
+```text
+tftpboot 0x08000000 ts5410-experiment/zImage
+tftpboot 0x07000000 ts5410-experiment/alpine-ts5410dn.dtb
+tftpboot 0x10000000 ts5410-experiment/ext4-probe.uImage
+setenv initrd_high 0xffffffff
+setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=/init
+bootz 0x08000000 0x10000000 0x07000000
+```
+
+The probe reconstructs the image on 128 MiB tmpfs, attaches loop0, checks
+the initial data, overwrites each file and creates a fourth file. After
+fsync and unmount it flushes the block cache, verifies the three raw
+locations in the backing file, mounts read-only and checks all four files.
+Expect `PASS: 40 TiB ext4, raw offsets and read-only remount`. Repeat
+with `/bin/probe-ext4` after success. On failure capture the serial log
+and dmesg. The shell includes `reset-nas`. No physical disks are involved.
+This covers selected extents and a clean remount. It does not test a
+full filesystem, crash recovery, other allocation layouts or real RAID.

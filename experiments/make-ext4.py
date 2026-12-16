@@ -1,0 +1,62 @@
+"""Pack only populated 4 KiB blocks of a disposable 40 TiB ext4 image."""
+import errno
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+SIZE = 40 << 40
+BLOCK = 4096
+fd = os.memfd_create("ext4-probe")
+os.ftruncate(fd, SIZE)
+
+
+def run(*args, commands=None, allowed=(0,)):
+    result = subprocess.run([*args, f"/proc/self/fd/{fd}"], pass_fds=(fd,),
+                            input=commands, capture_output=True, text=True)
+    if result.returncode not in allowed:
+        raise RuntimeError(result.stdout + result.stderr)
+    return result.stdout.strip()
+
+
+run("mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-C", "65536",
+    "-J", "size=32", "-N", "65536", "-O", "bigalloc,64bit,^resize_inode,sparse_super2",
+    "-E", "lazy_journal_init=1,lazy_itable_init=1,nodiscard")
+# Use the same low address bits to expose wraparound in either high bit.
+blocks = [(tib << 28) + 131072 for tib in (0, 16, 32)]
+with tempfile.TemporaryDirectory() as work:
+    seed = work + "/seed"
+    with open(seed, "wb") as stream:
+        stream.write(b"S" * BLOCK)
+    commands = ""
+    for i, block in enumerate(blocks):
+        commands += (f'write "{seed}" /slot{i}\neo /slot{i}\n'
+                     f"set_bmap 0 {block}\nec\n")
+    run("debugfs", "-w", "-f", "-", commands=commands)
+
+# set_bmap edits extents only. Reconcile allocation maps, then require a clean check.
+run("e2fsck", "-fy", allowed=(0, 1))
+run("e2fsck", "-fn")
+for i, block in enumerate(blocks):
+    if run("debugfs", "-R", f"blocks /slot{i}") != str(block):
+        raise RuntimeError(f"slot{i} mapping changed")
+    os.pwrite(fd, bytes([0x30 + i]) * BLOCK, block * BLOCK)
+    print(f"slot{i} at byte {block * BLOCK}")
+
+with open(sys.argv[1], "wb") as out:
+    pos = 0
+    while pos < SIZE:
+        try:
+            pos = os.lseek(fd, pos, os.SEEK_DATA)
+        except OSError as exc:
+            if exc.errno == errno.ENXIO:
+                break
+            raise
+        end = os.lseek(fd, pos, os.SEEK_HOLE)
+        while pos < end:
+            data = os.pread(fd, BLOCK, pos)
+            if any(data):
+                out.write(struct.pack("<Q", pos) + data)
+            pos += BLOCK
+    print(f"Packed {out.tell()} bytes")

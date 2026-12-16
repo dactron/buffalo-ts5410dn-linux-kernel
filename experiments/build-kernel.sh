@@ -8,7 +8,8 @@ profile=${1:-probe}
 case "$profile" in
     probe) dest=$work/boot; image=output/page-probe.uImage ;;
     loop) dest=$work/boot-loop; image=output/loop-probe.uImage ;;
-    *) echo "Use probe or loop" >&2; exit 1 ;;
+    ext4) dest=$work/boot-ext4; image=output/ext4-probe.uImage ;;
+    *) echo "Use probe, loop or ext4" >&2; exit 1 ;;
 esac
 obj=$work/$profile
 commit=$(cat kernel/commit.txt)
@@ -31,9 +32,12 @@ fi
 git -C "$src" apply --reverse --check "$patch"
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 config=$PWD/experiments/probe.config
-if [[ $profile == loop ]]; then
-    cat "$config" experiments/loop.config > "$work/loop.config"
-    config=$work/loop.config
+if [[ $profile != probe ]]; then
+    cat "$config" experiments/loop.config > "$work/$profile.config"
+    config=$work/$profile.config
+    if [[ $profile == ext4 ]]; then
+        cat experiments/ext4.config >> "$config"
+    fi
 fi
 make -C "$src" O="$obj" KCONFIG_ALLCONFIG="$config" allnoconfig
 while read -r setting; do

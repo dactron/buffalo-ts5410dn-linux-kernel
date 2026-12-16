@@ -698,3 +698,16 @@ assemblies with journal loading disabled. MD logged the read-only superblock
 warning during those assemblies and stopped after each pass. This covers a
 single synthetic transaction with a low journal. Live power loss, revoke
 handling and physical persistence remain untested.
+
+### TS5410DN replay4k repeat run
+
+The stop-on-failure loop reached pair five. In the supplied final pair,
+the missing-commit control preserved all three directories and parity.
+Only the committed case logged replay of blocks 4295163904 and 8590131200.
+Raw directory and parity checks passed, as did both read-only reassemblies
+for each case. The MD read-only superblock warning recurred on reassembly.
+
+After teardown, mdstat showed no active arrays or unused members. Memory
+was 30 MiB used and 3770 MiB available with zero swap. The supplied kernel
+error filter returned no matches. This completes repeat testing for the
+single-transaction RAM fixture with a low journal.

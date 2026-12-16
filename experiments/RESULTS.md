@@ -591,3 +591,17 @@ Repeated runs used inode_goal and goal-only cluster placement. For the next
 RAM test, remove the forced data goal, measure actual extents and check the
 allocation bitmaps after unlink and recreation. Report reuse only if the
 same physical cluster is observed free and subsequently allocated again.
+
+### reuse4k host validation
+
+The isolated 4 KiB build and fixture e2fsck passed. ARM checks under QEMU
+accepted two reused clusters and one relocated cluster in synthetic member
+data. They rejected a stale allocation bit after unlink, a leaked old cluster
+after relocation and stale replacement bytes. The alloc4k and RAID5 regression
+tests passed. The NAS run and real allocator reuse count are pending.
+
+```
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+9e93b79431b8769e5c64ec1cfaf69d9b5cebf8481a84df3c866a43472f4fd9c5  reuse4k.uImage
+305c1a9eeef8d81608e9595d65f47f4079fbb6950372e7af21c06fbd26727619  zImage
+```

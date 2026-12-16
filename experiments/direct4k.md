@@ -145,3 +145,23 @@ Two read-only assemblies must reopen each fresh file by name and verify its
 inode, length and contents. The writable high mappings allow only the existing
 directory block and the 48 flex-group metadata blocks in each upper window.
 Arbitrary placement, journal replay and physical disks remain outside this test.
+
+### Allocator-selected clusters and reuse
+
+Build with `experiments/build-ro4k.sh reuse4k`. Install the three files from
+`output/lpae16/boot-reuse4k/` under `/srv/tftp/ts5410-reuse4k/` and boot
+with `experiments/reuse4k.uboot`. Keep the AHCI blacklist intact.
+The automatic probe can be repeated with `/bin/probe-raid5 --reuse4k`.
+
+This profile leaves mballoc unchanged. It retains inode_goal and limits
+mb_group_prealloc to one cluster so small writes avoid sharing a larger
+preallocation. Each window must yield one aligned 4 KiB extent in the selected
+16-group flex group. The raw checker derives its cluster bit from the extent.
+Placement outside this fixture range fails the test.
+
+The probe stops MD after creation, unlink and recreation. It checks inode
+and cluster bits and member parity at each checkpoint. The replacement uses
+a different data pattern. If it moves, the old cluster must remain free.
+The same-cluster count reports actual reuse separately from integrity.
+A count of zero leaves same-cluster reuse untested. Two read-only assemblies
+verify all three replacement files. This is a clean-unmount RAM test.

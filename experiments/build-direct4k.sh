@@ -6,7 +6,7 @@ build=${BASELINE_BUILD:-.build-cache/build}
 profile=${1:-direct4k}
 case "$profile" in
     direct4k) fixture=raid5 ;;
-    ro4k|write4k|dir4k|alloc4k) fixture=$profile; build=output/lpae16/ro4k ;;
+    ro4k|write4k|dir4k|alloc4k|reuse4k) fixture=$profile; build=output/lpae16/ro4k ;;
     *) exit 2 ;;
 esac
 out=output/lpae16/boot-$profile
@@ -49,7 +49,9 @@ mount -t proc proc /proc && mount -t sysfs sysfs /sys &&
 echo "Use reset-nas to restart"
 while true; do /bin/sh -i; done
 INIT
-if [[ $profile == alloc4k ]]; then
+if [[ $profile == reuse4k ]]; then
+    sed -i "s/Stock 4 KiB control/4 KiB ext4 reuse test/;s/--direct4k/--reuse4k/;s/control failed/reuse test failed/" "$root/init"
+elif [[ $profile == alloc4k ]]; then
     sed -i "s/Stock 4 KiB control/4 KiB ext4 allocation test/;s/--direct4k/--alloc4k/;s/control failed/allocation test failed/" "$root/init"
 elif [[ $profile == dir4k ]]; then
     sed -i 's/Stock 4 KiB control/4 KiB ext4 directory test/;s/--direct4k/--dir4k/;s/control failed/directory test failed/' "$root/init"

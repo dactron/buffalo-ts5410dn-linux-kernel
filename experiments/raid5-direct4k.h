@@ -34,6 +34,7 @@ static int overwrite_files(const char *dir)
 
 #include "raid5-dir4k.h"
 #include "raid5-alloc4k.h"
+#include "raid5-reuse4k.h"
 
 static int overwrite_array(int dirs)
 {
@@ -43,8 +44,10 @@ static int overwrite_array(int dirs)
 	CHECK(overwrite_files(DIR) == 0);
 	if (dirs)
 		CHECK(directory_links(DIR, 1) == 0);
-	if (dirs == 2)
-		CHECK(allocation_files(1) == 0);
+	if (dirs == 3)
+		CHECK(put("/sys/fs/ext4/md0/mb_group_prealloc", "1\n") == 0);
+	if (dirs >= 2)
+		CHECK(allocation_files(1, 0xc0) == 0);
 	CHECK(umount(DIR) == 0);
 	mounted = 0;
 	CHECK(stop_array() == 0);
@@ -57,6 +60,8 @@ static int overwrite_array(int dirs)
 	}
 	if (dirs == 2)
 		CHECK(check_allocations() == 0);
+	if (dirs == 3)
+		CHECK(reuse_files() == 0);
 	puts("PASS: ext4 overwrites, raw member data and parity after MD stop");
 	return 0;
 }
@@ -77,8 +82,8 @@ static int read_window_files(int windows)
 	if (windows >= 3) {
 		CHECK(directory_links(DIR, 0) == 0);
 		puts("PASS: saved links and file contents after reassembly");
-		if (windows == 4)
-			CHECK(allocation_files(0) == 0);
+		if (windows >= 4)
+			CHECK(allocation_files(0, windows == 5 ? 0xd0 : 0xc0) == 0);
 	}
 	CHECK(umount(DIR) == 0);
 	mounted = 0;

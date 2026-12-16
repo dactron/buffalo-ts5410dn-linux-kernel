@@ -18,6 +18,20 @@ with tempfile.TemporaryDirectory() as work:
 int main(int argc, char **argv) {
     if (argc == 5 || argc == 6) {
         for (int i = 0; i < 4; i++) files[i] = atoi(argv[i+1]);
+        if (argc == 6 && argv[5][0] != 'a') {
+            uint64_t first[3] = {0};
+            int same;
+            for (int i = 0; i < 3; i++)
+                first[i] = ((uint64_t)i << 32) + 8912896;
+            int phase = atoi(argv[5]);
+            CHECK(reuse_members(phase, first, &same) == 0);
+            if (phase == FIRST)
+                for (int i = 0; i < 3; i++)
+                    CHECK(first[i] == ((uint64_t)i << 32) + 8912896);
+            if (phase == REPLACED)
+                CHECK(same == 2);
+            return 0;
+        }
         if (argc == 6) return check_allocations();
         for (int i = 0; i < 3; i++) CHECK(check_directory_stripe(i) == 0);
         return 0;
@@ -66,7 +80,7 @@ int main(int argc, char **argv) {
     os.ftruncate(fd, 0)
     os.ftruncate(fd, 38 << 40)
     run("u").check_returncode()
-    if profile in ("write4k", "dir4k", "alloc4k"):
+    if profile in ("write4k", "dir4k", "alloc4k", "reuse4k"):
         slots = [Path(work) / f"slot{i}" for i in range(3)]
         for i, path in enumerate(slots):
             path.write_bytes(bytes([0x30+i])*4096)
@@ -75,7 +89,7 @@ int main(int argc, char **argv) {
             assert path.read_bytes() == bytes([0xa0+i])*4096
         assert run("f").returncode == 1
         print("ARM overwrite and wrong-seed rejection passed")
-    if profile in ("dir4k", "alloc4k"):
+    if profile in ("dir4k", "alloc4k", "reuse4k"):
         for i in range(3):
             (Path(work) / f"win{i}").mkdir()
             block = subprocess.check_output(["debugfs", "-R", f"blocks /win{i}",
@@ -107,14 +121,14 @@ int main(int argc, char **argv) {
             os.pwrite(members[disk], b"X", stripe*65536+8)
         assert check_dirs().returncode == 1
         print("ARM directory links, member placement and parity checks passed")
-    if profile in ("ro4k", "write4k", "dir4k", "alloc4k"):
+    if profile in ("ro4k", "write4k", "dir4k", "alloc4k", "reuse4k"):
         assert os.pread(fd, 16, 1024+120).rstrip(b"\0") == ("ts5410-"+profile).encode()
         assert "--"+profile in (Path(work) / "init").read_text()
         for i in range(3):
             block = subprocess.check_output(["debugfs", "-R", f"blocks /slot{i}",
                                              f"/proc/self/fd/{fd}"], pass_fds=(fd,))
             assert int(block) == (i << 32) + 131072
-    if profile == "alloc4k":
+    if profile in ("alloc4k", "reuse4k"):
         def stripe(block, payload, parity=True):
             chunk, offset = divmod(block, 16)
             row, index = divmod(chunk, 3)
@@ -139,6 +153,11 @@ int main(int argc, char **argv) {
             group = 16 + 8192*i
             base = group << 19
             desc = os.pread(fd, 64, 4096+64*group)
+            for j in range(16):
+                gd = os.pread(fd, 64, 4096+64*(group+j))
+                lo = struct.unpack_from("<I", gd)[0]
+                hi = struct.unpack_from("<I", gd, 32)[0]
+                assert (hi << 32 | lo) == base+j
             for k in range(3):
                 lo, hi = (struct.unpack_from("<I", desc, off+4*k)[0] for off in (0, 32))
                 assert (hi << 32 | lo) == base+16*k
@@ -162,5 +181,36 @@ int main(int argc, char **argv) {
         stripe(base+16, bytes([3]), parity=False)
         assert allocations().returncode == 1
         print("ARM allocation checks rejected bad bitmaps, extent, data and parity")
+    if profile == "reuse4k":
+        def check_phase(phase):
+            return subprocess.run(["qemu-arm", exe, *map(str, members), str(phase)],
+                                  pass_fds=members, capture_output=True)
+
+        def populate(phase):
+            for i in range(3):
+                base = (i << 32) + 8388608
+                moved = phase == 2 and i == 2
+                block = base + 524288 + (160 if moved else 0)
+                stripe(base+16, bytes([int(phase != 1)]))
+                stripe(base+1, bytes([0, 4] if moved else [int(phase != 1), 0]))
+                struct.pack_into("<HI", inode, 58, i, block & 0xffffffff)
+                stripe(base+32, inode)
+                stripe(block, bytes([(0xd0 if phase == 2 else 0xc0)+i])*4096)
+
+        populate(0)
+        check_phase(0).check_returncode()
+        assert check_phase(1).returncode == 1
+        populate(1)
+        check_phase(1).check_returncode()
+        stripe(base+1, bytes([1]))
+        assert check_phase(1).returncode == 1
+        populate(2)
+        check_phase(2).check_returncode()
+        stripe(base+1, bytes([1, 4]))
+        assert check_phase(2).returncode == 1
+        populate(2)
+        stripe(base+524448, bytes([0xc2])*4096)
+        assert check_phase(2).returncode == 1
+        print("ARM reuse checks passed for free, reused and moved clusters and rejected stale state")
     subprocess.run(["e2fsck", "-fn", f"/proc/self/fd/{fd}"], pass_fds=(fd,), check=True)
     print("ARM unpack and three seed reads passed on the 38 TiB fixture")

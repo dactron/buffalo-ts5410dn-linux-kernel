@@ -389,3 +389,18 @@ using that library. Hardware boot, Ethernet and NFS remain unverified.
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 25a8d8320593b7877a83735dc75a2da51dc12bcbd4fbbecf925163cc8f23e916  initramfs-trixie-nfs.uImage
 ```
+
+## TS5410DN baseline16 hardware boot
+
+The AQR105 attached and negotiated 2.5 Gbps full duplex. DHCP succeeded,
+Debian 13 booted over NFS, systemd 257 reached multi-user.target and
+the operator confirmed UART login. The kernel reported 81920 bytes
+for five per-CPU pages (16384 bytes per page). SSH service started.
+
+The existing physical RAID10 assembled with four of four members and
+54059849728 sectors (25.17 TiB). MD reported an unclean array and began
+resync. Completion and filesystem integrity remain unverified.
+
+The exported journal shows networking.service failed on loopback.
+Debian ip could not load libelf.so.1 due to ELF segment alignment.
+The initramfs DHCP path succeeded. Avoid restarting networking over NFS.

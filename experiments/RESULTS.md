@@ -618,3 +618,19 @@ reuse and three-window placements, and rejected a missing cluster bit. The
 alloc4k and RAID5 regression tests passed. Kernel and DTB hashes are unchanged.
 Hardware runs with default and linear scanning are pending.
 409db2b289afc36bd89027c53e0483fd68cabc30627fa90a461931b222e38e39  output/lpae16/boot-reuse4k/reuse4k.uImage
+
+### TS5410DN reuse4k v2 boot run
+
+Both scans passed the EFBIG control, unlink and bitmap checks, replacement
+data and member parity checks, and two fresh read-only assemblies each.
+MD logged the read-only superblock warning on each read-only assembly.
+
+| Scan | First blocks | Replacement blocks | Masks | Same cluster |
+| --- | --- | --- | --- | --- |
+| Default | 8912896, 8912912, 8912928 | 8912896, 8912912, 8912928 | 0x1, 0x1 | 3/3 |
+| Linear | 8912896, 4303880192, 8598847488 | 9437184, 4304404480, 8599371776 | 0x7, 0x7 | 0/3 |
+
+Each linear replacement moved forward by 524288 blocks (2 GiB), one
+fixture block group. Both upper windows demonstrated allocation, freeing
+and relocation. Same-cluster reuse was observed only in the low window.
+The fixture retained inode goals and one-cluster group preallocation.

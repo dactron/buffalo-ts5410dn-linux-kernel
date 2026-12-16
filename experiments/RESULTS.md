@@ -305,3 +305,10 @@ The new selector and physical rebuild await a board run.
 ```
 a48a9b9f4db42bb0047d85e20cd2b863e6aedc16ec2b74afafe9f957a3c8211d  rebuild-probe.uImage
 ```
+
+## Independent SATA range scan
+
+The board passed the 16 KiB memory and four geometry checks. The probe
+found 32 MiB of zeros at 2688 MiB on sda. No tested candidate on sdb
+qualified, so it stopped before scanning sdc or sdd. No writes or
+rebuild occurred. The scan does not establish that all space is in use.

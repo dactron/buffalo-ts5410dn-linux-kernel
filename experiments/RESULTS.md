@@ -94,7 +94,7 @@ seed reads.
 9e5941b268330e2b52c83df75539bfda1902dfe3e435b30550310d1e52aa769e  raid5-probe.uImage
 ```
 
-## RAID5 hardware boot, first pass
+## RAID5 hardware boot and repeat tests
 
 The TS5410DN reported AT_PAGESZ 16384. Linux MD activated all four
 14 TB RAM-backed loop members using RAID5 layout 2. The array exposed
@@ -111,5 +111,13 @@ PASS: 4 x 14 TB RAID5, 38 TiB ext4 remount and member parity
 
 MD logged a legacy async del_gendisk deprecation warning during array
 creation. The probe used sysfs directly. No mdadm binary was involved.
-This single run did not exercise degraded reads, rebuilds, persistent
+
+All 10 additional runs passed during the same boot, bringing the total
+to 11. Each run activated four members, verified the three offsets,
+remounted ext4 read-only, stopped md0 and passed the independent parity
+checks. After run 10, `/proc/mdstat` listed no active arrays and no unused
+devices. The two messages about 14 suppressed callbacks came from the
+rate-limited capacity-change log in `block/genhd.c`.
+
+These runs did not exercise degraded reads, rebuilds, persistent
 metadata, physical SATA or recovery after power loss.

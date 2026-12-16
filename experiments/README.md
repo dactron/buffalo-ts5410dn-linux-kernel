@@ -1,5 +1,34 @@
 # ARM32 storage beyond 16 TiB
 
+## Debian NFS from the working RAID10 boot image
+
+Use the project kernel configuration with 16 KiB pages and four CPUs.
+The four-core limit keeps the ARM highmem fixmap within its reserved
+range. The input is the trusted local RAID10 ramdisk containing the
+site-specific DHCP script and NFS server. Override its path with
+`BASELINE_INITRD`. The output contains your local boot settings.
+
+For the tested trixie export, rebuild libacl first. Its original ELF
+segments overlap on 16 KiB pages. The optional hook bind-mounts the
+replacement from tmpfs over the trixie library for this boot and checks
+systemd before switch_root. Omit BASELINE_ACL on compatible exports to
+replace only the Ethernet module in the ramdisk.
+
+```sh
+mkdir -p output/lpae16
+curl -fL https://deb.debian.org/debian/pool/main/a/acl/acl_2.3.2.orig.tar.xz -o output/lpae16/acl.tar.xz
+curl -fL https://deb.debian.org/debian/pool/main/a/attr/libattr1-dev_2.5.2-3_armhf.deb -o output/lpae16/attr.deb
+experiments/baseline-acl.sh
+BASELINE_ACL=$PWD/output/lpae16/libacl.so.1 experiments/build-kernel.sh baseline16
+sudo install -d /srv/tftp/ts5410-baseline16
+sudo install -m 644 output/lpae16/boot-baseline16/* /srv/tftp/ts5410-baseline16/
+cat experiments/baseline16.uboot
+```
+
+Paste the commands at U-Boot, checking each transfer before bootz.
+This boots normal Debian services. They may assemble arrays and write
+to disks. The earlier read-only diagnostic protections do not apply.
+
 See [hardware results](RESULTS.md) for completed tests and build hashes.
 The first target is 16 KiB kernel pages for a nominal 64 TiB address
 range. ARM32 has 32 bits of page index. The pinned kernel uses

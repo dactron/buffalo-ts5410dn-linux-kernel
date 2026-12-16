@@ -1,0 +1,10 @@
+# /newroot/run is tmpfs. Keep the compatibility library off the NFS export.
+acl=/newroot/usr/lib/arm-linux-gnueabihf/libacl.so.1.1.2302
+if [ -f /lib/libacl.so.1 ] && [ -f "$acl" ]; then
+    cp /lib/libacl.so.1 /newroot/run/libacl.so.1 &&
+        mount -o bind /newroot/run/libacl.so.1 "$acl" || exec /bin/sh
+fi
+chroot /newroot /usr/lib/systemd/systemd --version || {
+    echo "Debian init check failed. NFS is mounted on /newroot."
+    exec /bin/sh
+}

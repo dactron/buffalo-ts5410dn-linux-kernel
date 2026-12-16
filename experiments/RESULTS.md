@@ -363,3 +363,29 @@ check. A new board log is needed to locate the failure.
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 1b2922f6712a208c3ea0e3413948fc8f6ea9a640a12dd42beb6604b4da73b9e8  initramfs-trixie-nfs.uImage
 ```
+
+## Debian NFS diagnostic on TS5410DN
+
+Debug kernel #3 reached /init with four CPUs and 16384-byte pages.
+The memory probe passed and all four disks and their third partitions
+were read-only. No MD arrays were active. The module registered eth0,
+eth1 and eth2. Opening eth0 failed at al_eth_mdiobus_setup with
+"No PHY devices" before DHCP or the NFS mount. The reduced configuration
+omitted the working build's built-in Aquantia PHY driver. The causal
+link still needs verification on the board.
+
+## Full project baseline with 16 KiB pages (host checks)
+
+The config diff contained only page-size symbols and NR_CPUS (16 to 4).
+All 128 PTE slots passed six transitions each. The DTB, BusyBox and
+DHCP script matched the working RAID10 build byte for byte. The rebuilt
+Ethernet module produced compiler fallthrough warnings. The original
+trixie libacl had overlapping LOAD segments at 16 KiB. The replacement
+passed ELF screening and systemd 257 printed its version under qemu-arm
+using that library. Hardware boot, Ethernet and NFS remain unverified.
+
+```
+02ea04fbf20eb2242c8b4953832cc7691fc16c9676ba31926775ccb894d8572c  zImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+25a8d8320593b7877a83735dc75a2da51dc12bcbd4fbbecf925163cc8f23e916  initramfs-trixie-nfs.uImage
+```

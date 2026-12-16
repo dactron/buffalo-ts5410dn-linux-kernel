@@ -6,13 +6,14 @@ work=$PWD/output/lpae16
 src=$work/linux
 profile=${1:-probe}
 case "$profile" in
+    baseline16) dest=$work/boot-baseline16 ;;
     probe) dest=$work/boot; image=output/page-probe.uImage ;;
     loop) dest=$work/boot-loop; image=output/loop-probe.uImage ;;
     ext4) dest=$work/boot-ext4; image=output/ext4-probe.uImage ;;
     raid5) dest=$work/boot-raid5; image=output/raid5-probe.uImage ;;
     sata) dest=$work/boot-sata; image=output/sata-probe.uImage ;;
     rebuild) dest=$work/boot-rebuild; image=output/rebuild-probe.uImage ;;
-    *) echo "Use probe, loop, ext4, raid5, sata or rebuild" >&2; exit 1 ;;
+    *) echo "Use baseline16, probe, loop, ext4, raid5, sata or rebuild" >&2; exit 1 ;;
 esac
 obj=$work/$profile
 commit=$(cat kernel/commit.txt)
@@ -34,6 +35,9 @@ fi
 [[ $(git -C "$src" rev-parse HEAD) == "$commit" ]]
 git -C "$src" apply --reverse --check "$patch"
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
+if [[ $profile == baseline16 ]]; then
+    exec experiments/build-baseline.sh "$work"
+fi
 config=$PWD/experiments/probe.config
 if [[ $profile == rebuild ]]; then
     cat "$config" experiments/{sata,loop,raid5}.config | sed "s/MIN_COUNT=1$/MIN_COUNT=8/" | awk '!seen[$0]++' > "$work/rebuild.config"

@@ -711,3 +711,20 @@ After teardown, mdstat showed no active arrays or unused members. Memory
 was 30 MiB used and 3770 MiB available with zero swap. The supplied kernel
 error filter returned no matches. This completes repeat testing for the
 single-transaction RAM fixture with a low journal.
+
+## Physical RAID5 direct I/O on the 4 KiB Debian NFS baseline
+
+After removing the test RAID10 and partition signatures, MD assembled four
+whole 14 TB SATA drives as a new left-symmetric RAID5 with 64 KiB chunks,
+metadata 1.2, an internal bitmap and 264192 sectors of data offset per drive.
+The array exposed 42,001,153,130,496 bytes. All four members were active.
+
+During initial parity sync, the test wrote four full 192 KiB stripes of
+random data at each starting stripe 512, 89478484 and 178956969. These
+ranges start at 96 MiB or span the 16 TiB and 32 TiB boundaries. Direct
+writes with fsync and two direct readbacks matched the original payloads.
+Independent direct member reads matched all 36 data chunks in their expected
+slots. XOR across the four members was zero for each of the 12 stripes.
+
+The array remained unformatted and syncing. This checks sampled physical
+I/O and parity only. Large ext4 mounts and recovery remain untested on SATA.

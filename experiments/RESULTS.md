@@ -271,3 +271,20 @@ Physical writes and recovery await a board run.
 632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
 fe0fa3fbb681adab6b8c8d1c47cfa566ed8f9e626fc909ec26ccbf4572b3ae34  rebuild-probe.uImage
 ```
+
+## Physical rebuild preflight and revised search
+
+The board passed the memory test. The original read-only preflight
+detected nonzero data within the 32 MiB range starting at 100 GiB on
+sda. The comparison failed after a successful read. No MD array was
+created and no disk writes were performed.
+
+The revised ARM selector passed `python3 experiments/test-rebuild.py`
+under qemu-arm with four sparse files, including a nonzero final byte,
+changes outside the range, a changed selection, exclusion of 100 GiB and
+a short read. Kernel and DTB hashes are unchanged. Physical recovery
+remains untested.
+
+```
+cb7a43ee2a377fbe8c8ef7a32102d0dea291eb5f349978fc9143f40190abd6c5  rebuild-probe.uImage
+```

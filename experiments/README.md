@@ -378,15 +378,17 @@ setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=
 bootz 0x08000000 0x10000000 0x07000000
 ```
 
-After both probes pass, the following command **writes 32 MiB per disk**
-starting at 100 GiB (sectors 209715200 through 209780735 inclusive).
-Partition 3 starts at sector 314574848. Zero contents alone cannot prove
-ownership. Use only with this known scratch layout.
+The read-only search checks 32 MiB at whole GiB offsets 1 through 149,
+excluding the previously rejected 100 GiB position. It skips a candidate
+on nonzero data and stops on a short read or I/O error. Partition 3 starts
+at sector 314574848. Zero contents alone cannot prove ownership. Use only
+with this known scratch layout.
 
-```sh
-/bin/probe-rebuild --write-scratch
-cat /proc/mdstat
-```
+After both probes pass, run the exact command printed by the probe
+(`/bin/probe-rebuild --write-scratch N` where N is the selected GiB offset).
+This **writes 32 MiB per disk**. If the range has changed the command
+aborts without selecting a different location. Check `cat /proc/mdstat`
+afterwards.
 
 The command repeats the geometry and all-zero checks before mapping four
 size-limited loop devices. It writes 96 MiB degraded on md1, rebuilds

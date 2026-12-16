@@ -634,3 +634,16 @@ Each linear replacement moved forward by 524288 blocks (2 GiB), one
 fixture block group. Both upper windows demonstrated allocation, freeing
 and relocation. Same-cluster reuse was observed only in the low window.
 The fixture retained inode goals and one-cluster group preallocation.
+
+### reuse4k v2 repeats and controlled reuse preparation
+
+The stop-on-failure loop reached pair five. Both scans in the supplied fifth
+pair matched the boot run, including addresses, masks and reuse counts.
+All four read-only assemblies passed. No active MD arrays were shown, memory
+available was 3768 MiB with 31 MiB used and zero swap, and the error filter
+returned no matches.
+
+The reclaim4k ARM host test accepted all three controlled cluster addresses
+and rejected a one-cluster relocation with valid parity and contents.
+The reuse4k and alloc4k host regressions passed. NAS validation is pending.
+da9c5886e1b0a899085ed752819f5905c25705a5c2df231d7a184d72ec8a8050  output/lpae16/boot-reclaim4k/reclaim4k.uImage

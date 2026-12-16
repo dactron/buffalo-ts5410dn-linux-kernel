@@ -61,7 +61,7 @@ static int overwrite_array(int dirs)
 	if (dirs == 2)
 		CHECK(check_allocations() == 0);
 	if (dirs >= 3)
-		CHECK(reuse_files(dirs == 4) == 0);
+		CHECK(reuse_files(dirs == 4, dirs == 5) == 0);
 	puts("PASS: ext4 overwrites, raw member data and parity after MD stop");
 	return 0;
 }

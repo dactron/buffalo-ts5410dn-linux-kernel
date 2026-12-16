@@ -1,0 +1,11 @@
+setenv ipaddr 192.168.0.170
+setenv serverip 192.168.0.141
+setenv netmask 255.255.255.0
+setenv ethact al_eth0
+setenv ethprime al_eth0
+tftpboot 0x08000000 ts5410-alloc4k/zImage
+tftpboot 0x07000000 ts5410-alloc4k/alpine-ts5410dn.dtb
+tftpboot 0x10000000 ts5410-alloc4k/reclaim4k.uImage
+setenv initrd_high 0xffffffff
+setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=/init ts5410_alloc4k=1 initcall_blacklist=ahci_pci_driver_init
+bootz 0x08000000 0x10000000 0x07000000

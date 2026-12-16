@@ -164,3 +164,18 @@ and cluster bits and member parity. Replacement files use new patterns.
 An old cluster can move to another file. Unclaimed old clusters must be free.
 The same-cluster count measures reuse by the same file path. Two read-only
 assemblies verify the replacement files. This is a clean-unmount RAM test.
+
+### Controlled reuse above 16 and 32 TiB
+
+Run `experiments/build-direct4k.sh reclaim4k` with the tested alloc4k bundle
+present. The script checks the earlier kernel hash. Run
+`python3 experiments/test-direct4k.py reclaim4k` and install just
+`output/lpae16/boot-reclaim4k/reclaim4k.uImage` in /srv/tftp/ts5410-alloc4k/.
+Use experiments/reclaim4k.uboot unchanged. The RAM-only probe can be repeated
+with `/bin/probe-raid5 --reclaim4k`.
+
+Each file must start at block 8454144 plus its window index times 2^32.
+The probe verifies the free bits after unlink and requires all three original
+clusters to hold new data after recreation. This uses the alloc4k kernel's
+goal-only allocation path. It tests controlled reuse separately from the
+default and linear allocator policies.

@@ -6,6 +6,7 @@ build=${BASELINE_BUILD:-.build-cache/build}
 profile=${1:-direct4k}
 case "$profile" in
     direct4k) fixture=raid5 ;;
+    reclaim4k) fixture=alloc4k; build=output/lpae16/ro4k ;;
     ro4k|write4k|dir4k|alloc4k|reuse4k) fixture=$profile; build=output/lpae16/ro4k ;;
     *) exit 2 ;;
 esac
@@ -49,7 +50,9 @@ mount -t proc proc /proc && mount -t sysfs sysfs /sys &&
 echo "Use reset-nas to restart"
 while true; do /bin/sh -i; done
 INIT
-if [[ $profile == reuse4k ]]; then
+if [[ $profile == reclaim4k ]]; then
+    sed -i 's/Stock 4 KiB control/4 KiB controlled cluster reuse/;s/--direct4k/--reclaim4k/;s/control failed/reclaim failed/' "$root/init"
+elif [[ $profile == reuse4k ]]; then
     sed -i 's/Stock 4 KiB control/4 KiB ext4 reuse v2/;s/control failed/reuse test failed/;s|/bin/probe-raid5 --direct4k|echo "Default scan"\n        /bin/probe-raid5 --reuse4k \&\& echo "Linear scan" \&\& /bin/probe-raid5 --linear4k|' "$root/init"
 elif [[ $profile == alloc4k ]]; then
     sed -i "s/Stock 4 KiB control/4 KiB ext4 allocation test/;s/--direct4k/--alloc4k/;s/control failed/allocation test failed/" "$root/init"
@@ -65,5 +68,11 @@ arm-linux-gnueabihf-gcc -static -O2 -Wall -Werror experiments/probe-raid5.c -o "
 python3 experiments/make-ext4.py "$root/ext4.pack" "$fixture"
 (cd "$root" && find . -print0 | cpio --null -o -H newc --owner=0:0) | gzip -9 > "$tmp/control.gz"
 mkimage -A arm -O linux -T ramdisk -C none -n "TS5410 4K RAID5 $profile" -d "$tmp/control.gz" "$out/$profile.uImage"
-cp "$build/arch/arm/boot/zImage" "$build/arch/arm/boot/dts/amazon/alpine-ts5410dn.dtb" "$out/"
+if [[ $profile == reclaim4k ]]; then
+    src=output/lpae16/boot-alloc4k
+    echo "7689396847ac2038b4f34462ea35cc024a01d905c0a118b6b8fd39b29370b267  $src/zImage" | sha256sum -c -
+    cp "$src/zImage" "$src/alpine-ts5410dn.dtb" "$out/"
+else
+    cp "$build/arch/arm/boot/zImage" "$build/arch/arm/boot/dts/amazon/alpine-ts5410dn.dtb" "$out/"
+fi
 (cd "$out" && sha256sum zImage alpine-ts5410dn.dtb "$profile.uImage")

@@ -68,7 +68,15 @@ static int reuse_members(enum reuse_phase phase, uint64_t first[3], int *same)
 	return 0;
 }
 
-static int reuse_files(int linear)
+static int controlled_placement(const uint64_t first[3], int same)
+{
+	for (int i = 0; i < 3; i++)
+		CHECK(first[i] == ((uint64_t)i << 32) + 8454144);
+	CHECK(same == 3);
+	return 0;
+}
+
+static int reuse_files(int linear, int controlled)
 {
 	uint64_t first[3] = {0};
 	int same;
@@ -98,6 +106,11 @@ static int reuse_files(int linear)
 			puts("PASS: three inodes and clusters freed after unlink");
 	}
 	printf("Observed same-cluster reuse for %d/3 files\n", same);
-	puts("PASS: allocator-selected extents, replacement data, bitmaps and parity");
+	if (controlled) {
+		CHECK(controlled_placement(first, same) == 0);
+		puts("PASS: verified free and same-cluster reuse in all three windows");
+	} else {
+		puts("PASS: allocator-selected extents, replacement data, bitmaps and parity");
+	}
 	return 0;
 }

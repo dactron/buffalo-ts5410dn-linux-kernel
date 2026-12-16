@@ -18,6 +18,14 @@ with tempfile.TemporaryDirectory() as work:
 int main(int argc, char **argv) {
     if (argc == 5 || argc == 6) {
         for (int i = 0; i < 4; i++) files[i] = atoi(argv[i+1]);
+        if (argc == 6 && argv[5][0] == 'c') {
+            uint64_t first[3];
+            int same, phase = atoi(argv[5]+1);
+            for (int i = 0; i < 3; i++)
+                first[i] = ((uint64_t)i << 32) + 8454144;
+            CHECK(reuse_members(phase, first, &same) == 0);
+            return controlled_placement(first, phase == REPLACED ? same : 3);
+        }
         if (argc == 6 && argv[5][0] != 'a') {
             uint64_t first[3] = {0};
             int same;
@@ -86,7 +94,7 @@ int main(int argc, char **argv) {
     os.ftruncate(fd, 0)
     os.ftruncate(fd, 38 << 40)
     run("u").check_returncode()
-    if profile in ("write4k", "dir4k", "alloc4k", "reuse4k"):
+    if profile in ("write4k", "dir4k", "alloc4k", "reuse4k", "reclaim4k"):
         slots = [Path(work) / f"slot{i}" for i in range(3)]
         for i, path in enumerate(slots):
             path.write_bytes(bytes([0x30+i])*4096)
@@ -95,7 +103,7 @@ int main(int argc, char **argv) {
             assert path.read_bytes() == bytes([0xa0+i])*4096
         assert run("f").returncode == 1
         print("ARM overwrite and wrong-seed rejection passed")
-    if profile in ("dir4k", "alloc4k", "reuse4k"):
+    if profile in ("dir4k", "alloc4k", "reuse4k", "reclaim4k"):
         for i in range(3):
             (Path(work) / f"win{i}").mkdir()
             block = subprocess.check_output(["debugfs", "-R", f"blocks /win{i}",
@@ -127,14 +135,15 @@ int main(int argc, char **argv) {
             os.pwrite(members[disk], b"X", stripe*65536+8)
         assert check_dirs().returncode == 1
         print("ARM directory links, member placement and parity checks passed")
-    if profile in ("ro4k", "write4k", "dir4k", "alloc4k", "reuse4k"):
-        assert os.pread(fd, 16, 1024+120).rstrip(b"\0") == ("ts5410-"+profile).encode()
+    if profile in ("ro4k", "write4k", "dir4k", "alloc4k", "reuse4k", "reclaim4k"):
+        fixture = "alloc4k" if profile == "reclaim4k" else profile
+        assert os.pread(fd, 16, 1024+120).rstrip(b"\0") == ("ts5410-"+fixture).encode()
         assert "--"+profile in (Path(work) / "init").read_text()
         for i in range(3):
             block = subprocess.check_output(["debugfs", "-R", f"blocks /slot{i}",
                                              f"/proc/self/fd/{fd}"], pass_fds=(fd,))
             assert int(block) == (i << 32) + 131072
-    if profile in ("alloc4k", "reuse4k"):
+    if profile in ("alloc4k", "reuse4k", "reclaim4k"):
         def stripe(block, payload, parity=True):
             chunk, offset = divmod(block, 16)
             row, index = divmod(chunk, 3)
@@ -187,6 +196,34 @@ int main(int argc, char **argv) {
         stripe(base+16, bytes([3]), parity=False)
         assert allocations().returncode == 1
         print("ARM allocation checks rejected bad bitmaps, extent, data and parity")
+    if profile == "reclaim4k":
+        def controlled(phase):
+            return subprocess.run(["qemu-arm", exe, *map(str, members), f"c{phase}"],
+                                  pass_fds=members, capture_output=True)
+        for i in range(3):
+            gdt = 1 + (16+8192*i)//64
+            stripe(gdt, os.pread(fd, 4096, gdt*4096))
+        stripe(base+16, bytes([1]))
+        controlled(0).check_returncode()
+        assert controlled(1).returncode == 1
+        for i in range(3):
+            base = (i << 32) + 8388608
+            stripe(base+16, bytes(1))
+            stripe(base, bytes(513))
+        controlled(1).check_returncode()
+        for i in range(3):
+            base = (i << 32) + 8388608
+            stripe(base+16, bytes([1]))
+            stripe(base, bytes(512)+bytes([1]))
+            stripe(base+65536, bytes([0xd0+i])*4096)
+        controlled(2).check_returncode()
+        stripe(base, bytes(512)+bytes([2]))
+        struct.pack_into("<I", inode, 60, 8454160)
+        stripe(base+32, inode)
+        stripe(base+65552, bytes([0xd2])*4096)
+        result = controlled(2)
+        assert result.returncode == 1 and b"same == 3" in result.stderr
+        print("ARM controlled reuse accepted all three windows and rejected relocation")
     if profile == "reuse4k":
         def check_phase(phase):
             return subprocess.run(["qemu-arm", exe, *map(str, members), str(phase)],

@@ -225,3 +225,16 @@ MemAvailable was 3,937,648 kB with zero Dirty and Writeback. The console
 error filter returned no matches. MD still reported the async del_gendisk
 deprecation and skipped superblock updates on read-only md0. The kernel
 rate-limited capacity messages.
+
+## Physical SATA probe build
+
+The 16 KiB SATA kernel passed six transitions in all 128 PTE slots.
+The ARM comparison routine under qemu-arm accepted matching sparse
+14 TB files and rejected a mismatch in the last byte. Hardware disk
+discovery, read-only ioctls and direct I/O still need a board run.
+
+```
+afb63c3fd5769500016c4bedc9ef0d344d24c196ec28fc54fe3ebc5c9307da42  zImage
+632553a70bffbedd47a1865f617fb3a5105ae08549de797e13d8ec1db2dc27e3  alpine-ts5410dn.dtb
+b59971d5a7aa88c4015d567b6ea43dd16da2f666679f16528c5f13a9a2d490d8  sata-probe.uImage
+```

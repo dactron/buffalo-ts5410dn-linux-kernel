@@ -8,7 +8,8 @@ case ${2:-probe} in
     loop) image=output/loop-probe.uImage ;;
     ext4) image=output/ext4-probe.uImage ;;
     raid5) image=output/raid5-probe.uImage ;;
-    *) echo "Use probe, loop, ext4 or raid5" >&2; exit 1 ;;
+    sata) image=output/sata-probe.uImage ;;
+    *) echo "Use probe, loop, ext4, raid5 or sata" >&2; exit 1 ;;
 esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

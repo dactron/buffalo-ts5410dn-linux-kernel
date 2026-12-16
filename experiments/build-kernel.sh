@@ -10,7 +10,8 @@ case "$profile" in
     loop) dest=$work/boot-loop; image=output/loop-probe.uImage ;;
     ext4) dest=$work/boot-ext4; image=output/ext4-probe.uImage ;;
     raid5) dest=$work/boot-raid5; image=output/raid5-probe.uImage ;;
-    *) echo "Use probe, loop, ext4 or raid5" >&2; exit 1 ;;
+    sata) dest=$work/boot-sata; image=output/sata-probe.uImage ;;
+    *) echo "Use probe, loop, ext4, raid5 or sata" >&2; exit 1 ;;
 esac
 obj=$work/$profile
 commit=$(cat kernel/commit.txt)
@@ -33,7 +34,10 @@ fi
 git -C "$src" apply --reverse --check "$patch"
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 config=$PWD/experiments/probe.config
-if [[ $profile != probe ]]; then
+if [[ $profile == sata ]]; then
+    cat "$config" experiments/sata.config > "$work/sata.config"
+    config=$work/sata.config
+elif [[ $profile != probe ]]; then
     cat "$config" experiments/loop.config > "$work/$profile.config"
     config=$work/$profile.config
     if [[ $profile == ext4 || $profile == raid5 ]]; then
@@ -57,7 +61,11 @@ if [[ $profile != raid5 ]] && grep -qx CONFIG_MD=y "$obj/.config"; then
     echo "Unexpected MD support" >&2
     exit 1
 fi
-if grep -Eq '^CONFIG_(ATA|SCSI|MD_AUTODETECT|BLK_DEV_NVME|NET|KUSER_HELPERS|THUMB2_KERNEL)=y' "$obj/.config"; then
+if [[ $profile != sata ]] && grep -Eq '^CONFIG_(ATA|SCSI)=y' "$obj/.config"; then
+    echo "Unexpected disk support" >&2
+    exit 1
+fi
+if grep -Eq '^CONFIG_(MD_AUTODETECT|BLK_DEV_NVME|NET|KUSER_HELPERS|THUMB2_KERNEL)=y' "$obj/.config"; then
     echo "Unexpected probe configuration" >&2
     exit 1
 fi
@@ -66,5 +74,6 @@ make -C "$src" O="$obj" -j"$(nproc)" zImage amazon/alpine-ts5410dn.dtb
 mkdir -p "$dest"
 cp "$obj/arch/arm/boot/zImage" "$obj/arch/arm/boot/dts/amazon/alpine-ts5410dn.dtb" \
     "$image" "$dest/"
+
 (cd "$dest" && sha256sum zImage alpine-ts5410dn.dtb "${image##*/}" > SHA256SUMS)
 echo "Diagnostic boot files in $dest"

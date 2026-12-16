@@ -315,3 +315,39 @@ Save the serial output and `cat /proc/mdstat` after completion. A missing
 combined pass can indicate a timing issue even when the data checks pass.
 This does not exercise a 14 TB rebuild, persistent metadata, physical
 drive removal, SATA or power loss.
+
+## Physical SATA read test
+
+Use the four test disks. This profile enables the internal PCI host,
+Alpine MSI, AHCI and SCSI disks. MD and networking are disabled.
+The probe opens /dev/sda through /dev/sdd read-only, sets and checks
+BLKROSET/BLKROGET on each whole disk, and compares 64 KiB direct and
+buffered reads at the start, aligned midpoint and end. It skips reads on
+any disk that fails the read-only check. No array assembly, mounts or disk
+writes are requested. The diagnostic shell has root privileges.
+
+Build from the repository root and stage separately from the RAM probes.
+
+```sh
+./experiments/build-probe.sh /absolute/path/to/busybox-static-armhf.deb sata
+./experiments/build-kernel.sh sata
+(cd output/lpae16/boot-sata && sha256sum -c SHA256SUMS)
+sudo mkdir -p /srv/tftp/ts5410-sata
+sudo cp output/lpae16/boot-sata/* /srv/tftp/ts5410-sata/
+```
+
+With the usual U-Boot network settings, verify all three transfers before booting.
+
+```
+tftpboot 0x08000000 ts5410-sata/zImage
+tftpboot 0x07000000 ts5410-sata/alpine-ts5410dn.dtb
+tftpboot 0x10000000 ts5410-sata/sata-probe.uImage
+setenv initrd_high 0xffffffff
+setenv bootargs console=ttyS0,115200 earlycon=uart8250,mmio32,0xfd883000 rdinit=/init
+bootz 0x08000000 0x10000000 0x07000000
+```
+
+Capture the serial log and `cat /proc/partitions`. If disk discovery
+finishes late, rerun `/bin/probe-sata`. Expect four capacities and
+`PASS: direct and buffered reads on four read-only disks`. Agreement
+checks the two read paths at sampled offsets only. Use `reset-nas` to exit.

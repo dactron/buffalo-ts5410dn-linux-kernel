@@ -404,3 +404,16 @@ resync. Completion and filesystem integrity remain unverified.
 The exported journal shows networking.service failed on loopback.
 Debian ip could not load libelf.so.1 due to ELF segment alignment.
 The initramfs DHCP path succeeded. Avoid restarting networking over NFS.
+
+### Physical RAID10 during resync (UART)
+
+Debian getconf PAGESIZE returned 16384. md0 exposed 27029924864 KiB
+(25.17 TiB) across sda3 through sdd3 with metadata 1.2, 512 KiB chunks,
+two near copies and [4/4] [UUUU]. At 4.5% MD reported 190606 KiB/s and
+2255.9 minutes remaining. lsblk showed no mountpoint for md0. This
+confirms device capacity only. Reads above 16 TiB remain to be tested
+on the physical array. MemAvailable was 3.6 GiB with no swap.
+
+Only networking.service was failed. The ARM loader dependency list for
+/usr/sbin/ip includes both libelf.so.1 and libmnl.so.0. Both fail the
+16 KiB ELF layout check. The journal reported libelf first.

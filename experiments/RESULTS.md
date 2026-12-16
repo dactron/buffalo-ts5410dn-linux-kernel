@@ -199,11 +199,29 @@ and checked all four 32 MiB member images. It rejected a blank replacement
 and a corrupted final byte. The independent three-member XOR check
 detected injected corruption at the 32 TiB + 512 MiB sample. Earlier
 synthetic degraded reads, PTE checks, e2fsck and seed reads passed again.
-The RAID5 kernel and DTB were unchanged. Simultaneous MD recovery and
-degraded ext4 writes await a hardware run.
+The RAID5 kernel and DTB were unchanged.
 
 Replacement ramdisk (2044771 bytes)
 
 ```
 003ddb14abe6e60347ac8adec59636bfab0f5160f62716f29c3c2b156a62a18a  raid5-probe.uImage
 ```
+
+## TS5410DN concurrent RAID5 hardware results
+
+The 16 KiB memory probe passed. All six RAM-backed parallel runs passed
+on one boot (automatic run plus five repeats of `probe-raid5 --parallel`).
+Each run observed md1 recovery both before and after the md0 ext4 exercise.
+
+- md0 started without loop0 and reported 41,999,999,827,968 bytes.
+  Degraded writes to 38 TiB ext4 passed at 512 MiB past each of 0, 16
+  and 32 TiB. Survivor XOR and reads after fresh read-only assembly passed.
+- md1 wrote 96 MiB degraded with loop7 still blank. MD rebuilt the entire
+  32 MiB replacement. All data and parity checks passed on this separate
+  array. Physical drives and a full 14 TB rebuild remain untested.
+
+After the final run, /proc/mdstat showed no active arrays or unused devices.
+MemAvailable was 3,937,648 kB with zero Dirty and Writeback. The console
+error filter returned no matches. MD still reported the async del_gendisk
+deprecation and skipped superblock updates on read-only md0. The kernel
+rate-limited capacity messages.

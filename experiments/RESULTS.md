@@ -647,3 +647,16 @@ The reclaim4k ARM host test accepted all three controlled cluster addresses
 and rejected a one-cluster relocation with valid parity and contents.
 The reuse4k and alloc4k host regressions passed. NAS validation is pending.
 da9c5886e1b0a899085ed752819f5905c25705a5c2df231d7a184d72ec8a8050  output/lpae16/boot-reclaim4k/reclaim4k.uImage
+
+### TS5410DN reclaim4k boot run
+
+Controlled reuse passed for all three files on the 38 TiB sparse RAM RAID5
+fixture. Initial and replacement block addresses were 8454144, 4303421440
+and 8598388736 respectively (mask 0x7 both times). Between writes the probe
+verified all three inode and cluster bits cleared after unlink and MD stop.
+Replacement data and member parity passed, as did both fresh read-only
+assemblies with journal loading disabled. Both logged the MD read-only
+superblock warning. The array stopped after pass two.
+
+This verifies goal-directed reuse across the three windows with clean
+unmounts. Recovery of an interrupted journal transaction remains untested.
